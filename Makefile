@@ -285,7 +285,7 @@ WASM_SETTINGS = \
 	-s SINGLE_FILE=0 \
 	--no-entry
 
-.PHONY: wasm wasm-clean wasm-debug
+.PHONY: wasm wasm-clean wasm-debug test-wasm
 
 # Build WASM for production
 wasm: $(WASM_TARGET)
@@ -300,9 +300,24 @@ $(WASM_TARGET): $(WASM_SRC)
 wasm-debug: WASM_CFLAGS += -g -s ASSERTIONS=2 -s SAFE_HEAP=1
 wasm-debug: $(WASM_TARGET)
 
+# Build a Node-compatible WASM module and exercise the exported API end to end.
+test-wasm:
+	@mkdir -p tests/wasm/build
+	$(WASM_CC) $(WASM_CFLAGS) $(WASM_SRC) -o tests/wasm/build/kronos.cjs \
+		$(WASM_LDFLAGS) -s WASM=1 -s MODULARIZE=1 \
+		-s EXPORT_NAME="createKronosModule" \
+		-s EXPORTED_FUNCTIONS='["_kronos_wasm_init","_kronos_wasm_run","_kronos_wasm_cleanup","_kronos_wasm_reset"]' \
+		-s EXPORTED_RUNTIME_METHODS='["cwrap"]' \
+		-s ENVIRONMENT='node' -s NO_EXIT_RUNTIME=1 \
+		-s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=134217728 \
+		-s MAXIMUM_MEMORY=1073741824 --no-entry
+	node tests/wasm/test_wasm_reset.cjs
+	rm -rf tests/wasm/build
+
 # Clean WASM build artifacts
 wasm-clean:
 	rm -rf $(WASM_OUT_DIR)
+	rm -rf tests/wasm/build
 
 # Include auto-generated dependency files (if they exist)
 -include $(DEP)
