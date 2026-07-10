@@ -3083,6 +3083,13 @@ static int handle_op_call_func(KronosVM *vm) {
   uint8_t arg_count = read_byte(vm);
   uint8_t named_count = read_byte(vm);
 
+  if (named_count > arg_count) {
+    return vm_errorf(vm, KRONOS_ERR_INTERNAL,
+                     "Invalid call bytecode: named argument count %u exceeds "
+                     "argument count %u",
+                     named_count, arg_count);
+  }
+
   // Read named argument info if present
   // named_args: array of (arg_index, param_name) pairs
   struct { uint8_t arg_idx; char *param_name; } *named_args = NULL;
@@ -3093,7 +3100,18 @@ static int handle_op_call_func(KronosVM *vm) {
                       "Failed to allocate named argument info");
     }
     for (uint8_t i = 0; i < named_count; i++) {
-      named_args[i].arg_idx = read_byte(vm);
+      uint8_t arg_idx = read_byte(vm);
+      if (arg_idx >= arg_count) {
+        for (uint8_t j = 0; j < i; j++) {
+          free(named_args[j].param_name);
+        }
+        free(named_args);
+        return vm_errorf(vm, KRONOS_ERR_INTERNAL,
+                         "Invalid call bytecode: named argument index %u is "
+                         "outside argument count %u",
+                         arg_idx, arg_count);
+      }
+      named_args[i].arg_idx = arg_idx;
       KronosValue *pname = read_constant(vm);
       if (!pname || pname->type != VAL_STRING) {
         for (uint8_t j = 0; j < i; j++) {

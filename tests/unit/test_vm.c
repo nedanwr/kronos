@@ -951,6 +951,71 @@ TEST(vm_execute_rejects_malformed_make_function_required_count) {
   vm_free(vm);
 }
 
+TEST(vm_execute_rejects_named_count_exceeding_argument_count) {
+  KronosVM *vm = vm_new();
+  ASSERT_PTR_NOT_NULL(vm);
+
+  KronosValue *constants[1];
+  constants[0] = value_new_string("example", 7);
+  ASSERT_PTR_NOT_NULL(constants[0]);
+
+  // Malformed OP_CALL_FUNC: two named arguments cannot describe one argument.
+  uint8_t code[] = {OP_CALL_FUNC, 0x00, 0x00, 0x01, 0x02, OP_HALT};
+  Bytecode bytecode = {
+      .code = code,
+      .count = sizeof(code),
+      .capacity = sizeof(code),
+      .constants = constants,
+      .const_count = 1,
+      .const_capacity = 1,
+  };
+
+  int result = vm_execute(vm, &bytecode);
+  ASSERT_NE(result, 0);
+  ASSERT_INT_EQ(vm->last_error_code, KRONOS_ERR_INTERNAL);
+  ASSERT_PTR_NOT_NULL(vm->last_error_message);
+  ASSERT_TRUE(strstr(vm->last_error_message,
+                     "named argument count 2 exceeds argument count 1") != NULL);
+
+  value_release(constants[0]);
+  vm_free(vm);
+}
+
+TEST(vm_execute_rejects_named_argument_index_out_of_bounds) {
+  KronosVM *vm = vm_new();
+  ASSERT_PTR_NOT_NULL(vm);
+
+  KronosValue *constants[2];
+  constants[0] = value_new_string("example", 7);
+  constants[1] = value_new_string("a", 1);
+  ASSERT_PTR_NOT_NULL(constants[0]);
+  ASSERT_PTR_NOT_NULL(constants[1]);
+
+  // Malformed OP_CALL_FUNC: argument index 1 is outside a one-argument call.
+  uint8_t code[] = {OP_CALL_FUNC, 0x00, 0x00, 0x01, 0x01,
+                    0x01,         0x00, 0x01, OP_HALT};
+  Bytecode bytecode = {
+      .code = code,
+      .count = sizeof(code),
+      .capacity = sizeof(code),
+      .constants = constants,
+      .const_count = 2,
+      .const_capacity = 2,
+  };
+
+  int result = vm_execute(vm, &bytecode);
+  ASSERT_NE(result, 0);
+  ASSERT_INT_EQ(vm->last_error_code, KRONOS_ERR_INTERNAL);
+  ASSERT_PTR_NOT_NULL(vm->last_error_message);
+  ASSERT_TRUE(strstr(vm->last_error_message,
+                     "named argument index 1 is outside argument count 1") !=
+              NULL);
+
+  value_release(constants[0]);
+  value_release(constants[1]);
+  vm_free(vm);
+}
+
 TEST(vm_set_global_type_checking) {
   KronosVM *vm = vm_new();
   ASSERT_PTR_NOT_NULL(vm);
