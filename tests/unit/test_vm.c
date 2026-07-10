@@ -812,6 +812,27 @@ TEST(vm_set_local_get_local) {
   vm_free(vm);
 }
 
+TEST(vm_unknown_named_argument_reports_parameter_safely) {
+  KronosVM *vm = vm_new();
+  ASSERT_PTR_NOT_NULL(vm);
+
+  Bytecode *bytecode = compile_string(
+      "function example with a, b:\n"
+      "    return a plus b\n"
+      "call example with a: 1, unknown: 2");
+  ASSERT_PTR_NOT_NULL(bytecode);
+
+  int result = vm_execute(vm, bytecode);
+  ASSERT_NE(result, 0);
+  ASSERT_INT_EQ(vm->last_error_code, KRONOS_ERR_RUNTIME);
+  ASSERT_PTR_NOT_NULL(vm->last_error_message);
+  ASSERT_STR_EQ(vm->last_error_message,
+                "Function 'example' has no parameter named 'unknown'");
+
+  bytecode_free(bytecode);
+  vm_free(vm);
+}
+
 TEST(vm_define_function_direct) {
   KronosVM *vm = vm_new();
   ASSERT_PTR_NOT_NULL(vm);

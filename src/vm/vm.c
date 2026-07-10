@@ -3315,11 +3315,12 @@ static int handle_op_call_func(KronosVM *vm) {
         }
       }
       if (param_idx < 0) {
+        int err = vm_errorf(vm, KRONOS_ERR_RUNTIME,
+                            "Function '%s' has no parameter named '%s'",
+                            func->name, pname);
         free(arg_to_param_map);
         FREE_NAMED_ARGS();
-        return vm_errorf(vm, KRONOS_ERR_RUNTIME,
-                         "Function '%s' has no parameter named '%s'",
-                         func->name, pname);
+        return err;
       }
       arg_to_param_map[arg_idx] = param_idx;
     }
