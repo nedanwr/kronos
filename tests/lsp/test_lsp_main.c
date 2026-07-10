@@ -32,7 +32,7 @@ int main(void) {
   }
 
   // Small delay to let LSP server fully initialize
-  usleep(50000); // 50ms
+  lsp_test_sleep_ms(50);
 
   // Run all registered tests
   test_run_all();
@@ -51,4 +51,3 @@ int main(void) {
 
   return exit_code;
 }
-

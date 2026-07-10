@@ -21,6 +21,9 @@ LSPTestContext *lsp_test_init(void);
 // Cleanup LSP test context (stops LSP server)
 void lsp_test_cleanup(LSPTestContext *ctx);
 
+// Sleep for the requested duration, resuming if interrupted by a signal.
+void lsp_test_sleep_ms(long milliseconds);
+
 // Send a JSON-RPC request to the LSP server
 bool lsp_send_request(LSPTestContext *ctx, const char *method, const char *params,
                      int id);

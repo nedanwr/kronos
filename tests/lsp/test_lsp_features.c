@@ -87,7 +87,7 @@ TEST(lsp_hover_file_module) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -107,7 +107,7 @@ TEST(lsp_module_function_validation) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -121,7 +121,7 @@ TEST(lsp_diagnostics_missing_module_file_reported) {
       "import missing_module from \"nonexistent_module_987654.kr\"\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Failed to open module file: nonexistent_module_987654.kr", 8);
   ASSERT_PTR_NOT_NULL(diag);
@@ -136,7 +136,7 @@ TEST(lsp_diagnostics_circular_import_reported) {
       "import circular_a from \"tests/integration/fail/circular_a.kr\"\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Circular import detected: module 'circular_a' is already being loaded", 8);
   ASSERT_PTR_NOT_NULL(diag);
@@ -154,7 +154,7 @@ TEST(lsp_find_references) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -173,7 +173,7 @@ TEST(lsp_rename_symbol) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -197,7 +197,7 @@ TEST(lsp_formatting) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -216,7 +216,7 @@ TEST(lsp_workspace_symbols) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -236,7 +236,7 @@ TEST(lsp_code_lens) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -253,7 +253,7 @@ TEST(lsp_code_actions) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 200);
   free(diag);
 
@@ -273,7 +273,7 @@ TEST(lsp_hover_function_default_params) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -294,7 +294,7 @@ TEST(lsp_hover_variadic_function) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -318,7 +318,7 @@ TEST(lsp_diagnostics_default_params_valid) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -334,7 +334,7 @@ TEST(lsp_diagnostics_too_few_args) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -355,7 +355,7 @@ TEST(lsp_diagnostics_variadic_valid) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Wait for and consume diagnostics notification
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -367,7 +367,7 @@ TEST(lsp_diagnostics_map_requires_list_argument) {
   const char *code = "call map with \"hello\", function with x: return x\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Function 'map' requires a list argument", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -380,7 +380,7 @@ TEST(lsp_diagnostics_filter_requires_list_argument) {
   const char *code = "call filter with \"hello\", function with x: return x\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Function 'filter' requires a list argument", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -395,7 +395,7 @@ TEST(lsp_diagnostics_delete_nonexistent_map_key) {
                      "print person\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message("Map key not found", 6);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -409,7 +409,7 @@ TEST(lsp_diagnostics_delete_existing_map_key_no_error) {
                      "print person\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 6);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -423,7 +423,7 @@ TEST(lsp_diagnostics_delete_nonexistent_numeric_map_key) {
                      "print single_entry\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message("Map key not found", 6);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -437,7 +437,7 @@ TEST(lsp_diagnostics_delete_from_empty_map_reports_missing_key) {
                      "print empty_map\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message("Map key not found", 6);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -452,7 +452,7 @@ TEST(lsp_diagnostics_arithmetic_by_zero_through_constant_variable) {
                      "print x mod y\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message("Cannot divide by zero", 6);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -465,7 +465,7 @@ TEST(lsp_diagnostics_builtin_wrong_types_highlights_full_call_line) {
   const char *code = "call add with \"hello\", \"world\"\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Function 'add' requires both arguments to be numbers", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -488,7 +488,7 @@ TEST(lsp_diagnostics_builtin_wrong_types_covers_all_arithmetic_builtins) {
       "call power with null, 3\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "requires both arguments to be numbers", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -555,7 +555,7 @@ TEST(lsp_diagnostics_builtin_add_variants_highlight_correct_ranges) {
       "call add with \"hello\", 2\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Function 'add' requires both arguments to be numbers", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -587,7 +587,7 @@ TEST(lsp_diagnostics_builtin_wrong_types_excludes_inline_comments_from_range) {
       "call add with \"hello\", 2  # string + number\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Function 'add' requires both arguments to be numbers", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -616,7 +616,7 @@ TEST(lsp_diagnostics_file_io_wrong_types_reports_all_calls) {
       "call file_exists with true\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message("requires a string argument", 6);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -648,7 +648,7 @@ TEST(lsp_completion_includes_filter_and_map_utilities) {
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
   // Consume diagnostics notification triggered by didOpen first.
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 4);
   free(diag);
 
@@ -666,7 +666,7 @@ TEST(lsp_method_chaining_completion_signature_hover_and_diagnostics) {
                      "set bad to \"not a list\".map(function with x: return x)\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000);
+  lsp_test_sleep_ms(100);
   char *diag =
       lsp_read_diagnostics_with_message("requires a list argument", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -700,7 +700,7 @@ TEST(lsp_completion_includes_core_stdlib_0_6_functions) {
   const char *code = "set value to 1\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 4);
   free(diag);
 
@@ -720,7 +720,7 @@ TEST(lsp_completion_includes_pattern_matching_keywords) {
   const char *code = "set value to 1\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 4);
   free(diag);
 
@@ -737,7 +737,7 @@ TEST(lsp_completion_includes_type_keyword) {
   const char *code = "set value to 1\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 4);
   free(diag);
 
@@ -754,7 +754,7 @@ TEST(lsp_completion_includes_debug_keyword) {
   const char *code = "set value to 1\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 4);
   free(diag);
 
@@ -771,7 +771,7 @@ TEST(lsp_debug_statement_reports_undefined_variable) {
   const char *code = "debug missing_value\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag =
       lsp_read_diagnostics_with_message("Undefined variable 'missing_value'", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -786,7 +786,7 @@ TEST(lsp_hover_and_definition_for_type_alias) {
       "set p to map x: 1, y: 2 as Point\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 6);
   free(diag);
 
@@ -811,7 +811,7 @@ TEST(lsp_diagnostics_generic_type_mismatch_reported) {
       "let nums to list 3, \"bad\"\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag =
       lsp_read_diagnostics_with_message("Type mismatch for variable 'nums'", 8);
   ASSERT_PTR_NOT_NULL(diag);
@@ -828,7 +828,7 @@ TEST(lsp_diagnostics_comparison_type_error_no_false_immutable_reassign) {
       "    print \"invalid\"\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(
       "Cannot compare - both values must be numbers", 8);
   ASSERT_PTR_NOT_NULL(diag);
@@ -852,7 +852,7 @@ TEST(lsp_match_statement_diagnostics_and_definition) {
       "        print value\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -882,7 +882,7 @@ TEST(lsp_match_statement_references_include_match_branches) {
       "        print value\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -911,7 +911,7 @@ TEST(lsp_match_statement_formatting_indents_case_and_default) {
       "            print 0\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -931,7 +931,7 @@ TEST(lsp_match_statement_undefined_variable_reported_once) {
       "        print missing_value\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag =
       lsp_read_diagnostics_with_message("Undefined variable 'missing_value'", 6);
   ASSERT_PTR_NOT_NULL(diag);
@@ -955,7 +955,7 @@ TEST(lsp_diagnostics_list_comprehension_loop_var_is_defined) {
       "comp_value is greater than 2]\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -969,7 +969,7 @@ TEST(lsp_hover_list_comprehension_loop_var) {
       "set values to [item_value for item_value in [1, 2, 3]]\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -986,7 +986,7 @@ TEST(lsp_definition_list_comprehension_loop_var) {
       "set values to [item_value for item_value in [1, 2, 3]]\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1002,7 +1002,7 @@ TEST(lsp_references_list_comprehension_loop_var) {
       "set values to [ref_item times ref_item for ref_item in [1, 2, 3]]\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1020,7 +1020,7 @@ TEST(lsp_references_exclude_shadowed_comprehension_var_for_outer_symbol) {
       "print item\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1040,7 +1040,7 @@ TEST(lsp_rename_excludes_shadowed_comprehension_var_for_outer_symbol) {
       "print item\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1061,7 +1061,7 @@ TEST(lsp_references_include_debug_statement_usage) {
       "debug \"tracked:\", tracked\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));
@@ -1107,7 +1107,7 @@ TEST(lsp_signature_help_for_user_function) {
       "call add with 1, 2\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1128,7 +1128,7 @@ TEST(lsp_semantic_tokens_include_keywords_and_brackets) {
       "    return nums\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1147,7 +1147,7 @@ TEST(lsp_inlay_hints_for_call_arguments) {
       "call combine with 1, 2\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1169,7 +1169,7 @@ TEST(lsp_call_hierarchy_incoming_and_outgoing) {
       "    call target with value\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1204,7 +1204,7 @@ TEST(lsp_folding_ranges_for_comments_and_blocks) {
       "print 2\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
 
-  usleep(100000); // 100ms
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_response(g_ctx, 500);
   free(diag);
 
@@ -1227,7 +1227,7 @@ TEST(lsp_diagnostics_accept_optimized_constant_and_dead_code) {
       "    print 999999\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///optimizer.kr", code));
 
-  usleep(100000);
+  lsp_test_sleep_ms(100);
   char *diag = lsp_read_diagnostics_with_message(NULL, 8);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_is_valid_json(diag));

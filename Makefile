@@ -1,7 +1,6 @@
 CC = gcc
-# Expose POSIX/GNU prototypes such as realpath, strdup, strtok_r, fdopen,
-# fileno, kill, and usleep when building with -std=c11 on Linux.
-FEATURE_CFLAGS = -D_GNU_SOURCE
+# Expose POSIX.1-2008 prototypes consistently under strict C11 builds.
+FEATURE_CFLAGS = -D_POSIX_C_SOURCE=200809L
 CFLAGS = $(FEATURE_CFLAGS) -Wall -Wextra -std=c11 -O2 -g -Iinclude -Isrc -MMD -MP
 LDFLAGS = -lm
 
