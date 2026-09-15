@@ -3,6 +3,15 @@
 #include "../framework/test_framework.h"
 #include <stdint.h>
 
+void gc_collect_cycles_with_reallocator_for_testing(
+    void *(*grow_finalization_list)(void *, size_t));
+
+static void *fail_realloc_for_gc_test(void *ptr, size_t size) {
+  (void)ptr;
+  (void)size;
+  return NULL;
+}
+
 static size_t test_gc_bucket_for_ptr(KronosValue *val, size_t capacity) {
   return (size_t)(((uintptr_t)val * 2654435761u) % capacity);
 }
@@ -110,6 +119,28 @@ TEST(gc_collect_cycles) {
 
   // Should not crash (even if cycle detection isn't fully implemented)
   gc_collect_cycles();
+
+  gc_cleanup();
+}
+
+TEST(gc_collect_cycles_finalizes_detached_objects_when_growth_fails) {
+  gc_init();
+
+  enum { VALUE_COUNT = 17, INITIAL_FINALIZATION_CAPACITY = 16 };
+  for (size_t i = 0; i < VALUE_COUNT; i++) {
+    ASSERT_PTR_NOT_NULL(value_new_number((double)i));
+  }
+  ASSERT_EQ(gc_get_object_count(), VALUE_COUNT);
+
+  gc_collect_cycles_with_reallocator_for_testing(fail_realloc_for_gc_test);
+
+  // The full initial batch was detached and finalized. The object that would
+  // require growth remains tracked and unchanged for the next collection.
+  ASSERT_EQ(gc_get_object_count(),
+            VALUE_COUNT - INITIAL_FINALIZATION_CAPACITY);
+
+  gc_collect_cycles();
+  ASSERT_EQ(gc_get_object_count(), 0);
 
   gc_cleanup();
 }
