@@ -25,6 +25,13 @@ jobs:
       - name: Build Kronos
         run: make clean && make
 
+      - name: Check unit tests and JSON failure cleanup with Valgrind
+        run: |
+          make test-unit
+          valgrind --leak-check=full --show-leak-kinds=all \
+            --errors-for-leak-kinds=all --track-origins=yes --error-exitcode=97 \
+            ./tests/unit/kronos_unit_tests
+
       - name: Run tests with Valgrind
         run: |
           echo "=== Running Valgrind Memory Check ==="

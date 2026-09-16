@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../../include/kronos.h"
 #include "../../src/compiler/compiler.h"
+#include "../../src/core/gc.h"
 #include "../../src/frontend/parser.h"
 #include "../../src/frontend/tokenizer.h"
 #include "../../src/vm/vm.h"
@@ -508,6 +509,134 @@ TEST(vm_core_stdlib_json_module_round_trip) {
   ASSERT_TRUE(strstr(encoded->as.string.data, "\"name\":\"Ada\"") != NULL);
   bytecode_free(bytecode);
   vm_free(vm);
+}
+
+/* Each input gets an exact-size runtime string allocation (including its NUL
+ * terminator), so ASan can detect a read past any truncated prefix. Check the
+ * tracked value count before GC can hide a leaked partial array/object. */
+static bool json_rejects_without_leaking(Bytecode *bytecode, const char *text,
+                                         size_t length) {
+  size_t before = gc_get_object_count();
+  KronosVM *vm = vm_new();
+  KronosValue *input = value_new_string(text, length);
+  if (!vm || !input) {
+    value_release(input);
+    vm_free(vm);
+    return false;
+  }
+  bool ok = vm_set_global(vm, "input", input, false, NULL) == 0;
+  value_release(input);
+  if (ok) {
+    int status = vm_execute(vm, bytecode);
+    ok = status != 0 && vm->last_error_code == KRONOS_ERR_RUNTIME &&
+         vm->last_error_message &&
+         strstr(vm->last_error_message, "Invalid JSON:") &&
+         !vm_get_global(vm, "result");
+    if (!ok)
+      fprintf(stderr, "Expected controlled JSON error for %zu bytes: %.*s\n",
+              length, (int)length, text);
+  }
+  vm_free(vm);
+  return ok && gc_get_object_count() == before;
+}
+
+TEST(vm_json_malformed_input_cleanup_all_call_forms) {
+  const char *sources[] = {
+      "set result to call parse_json with input\n",
+      "import json\nset result to call json.parse_json with input\n",
+      "set result to input.parse_json()\n",
+  };
+  const char *invalid[] = {
+      "", " \t\r\n", "[", "[1", "[1 ", "[1,", "[1,]", "[1 2]",
+      "{", "{\"x\"", "{\"x\" ", "{\"x\":", "{\"x\":1",
+      "{\"x\":1,", "{\"x\":1,}", "{\"x\" 1}", "{\"x\":1 \"y\":2}",
+      "{1:2}", "\"", "\"abc", "\"abc\\", "\"\\u", "\"\\u0",
+      "\"\\u00", "\"\\u000", "\"\\u00xz\"", "\"\\q\"", "\"a\nb\"",
+      "-", "1.", "1e", "1e+", "1e-", "01", "1e9999", "tru", "fals", "nul",
+      "[]x", "{} false", "true false", "[1,2,3,4,5,6,7,8,9,",
+      "{\"a\":[1,2],\"b\":{\"c\":\"allocated\"},\"bad\\",
+      "[{\"a\":[1,2],\"b\":{\"c\":\"allocated\"}},[\"bad\\",
+      "{\"a\":[1],\"a\":[2],\"bad\":", /* replaced values also get freed */
+      "[{\"x\":[1,2,3]}] trailing",
+  };
+  for (size_t form = 0; form < sizeof(sources) / sizeof(sources[0]); form++) {
+    Bytecode *bytecode = compile_string(sources[form]);
+    ASSERT_PTR_NOT_NULL(bytecode);
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+      ASSERT_TRUE(json_rejects_without_leaking(bytecode, invalid[i],
+                                               strlen(invalid[i])));
+    }
+    /* Length, not the first NUL, defines the input boundary. */
+    const char embedded_nul[][12] = {"true\0false", "1\0x", "\"a\0b\""};
+    const size_t lengths[] = {10, 3, 5};
+    for (size_t i = 0; i < 3; i++)
+      ASSERT_TRUE(json_rejects_without_leaking(bytecode, embedded_nul[i],
+                                               lengths[i]));
+    bytecode_free(bytecode);
+  }
+}
+
+TEST(vm_json_every_truncated_container_and_string_prefix) {
+  const char *documents[] = {
+      "[1,2,3,4,5,6,true,false,null,-12.5e+2,\"text\",[],{}]",
+      "{\"a\":[1,2],\"b\":{\"c\":\"text\"},\"d\":false,\"e\":null}",
+      "\"text\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20ac\"",
+  };
+  Bytecode *bytecode = compile_string("set result to call parse_json with input\n");
+  ASSERT_PTR_NOT_NULL(bytecode);
+  for (size_t i = 0; i < sizeof(documents) / sizeof(documents[0]); i++) {
+    for (size_t length = 0; length < strlen(documents[i]); length++)
+      ASSERT_TRUE(json_rejects_without_leaking(bytecode, documents[i], length));
+  }
+  /* Exercise depth failure after allocating a value in every containing list. */
+  char nested[512];
+  size_t length = 0;
+  for (size_t i = 0; i < 66; i++) {
+    memcpy(nested + length, "[1,", 3);
+    length += 3;
+  }
+  nested[length++] = '0';
+  for (size_t i = 0; i < 66; i++)
+    nested[length++] = ']';
+  ASSERT_TRUE(json_rejects_without_leaking(bytecode, nested, length));
+  bytecode_free(bytecode);
+}
+
+TEST(vm_json_valid_boundaries_and_round_trips) {
+  const char *documents[] = {
+      "null", "true", "false", "0", "-0", "12", "-12.5e+2", "0.25E-2",
+      "[]", "{}", "\"\"", " \t\r\n[1,2,3,4,5,true,false,null,[],{}] \n",
+      "{\"a\":[1,2],\"b\":{\"c\":\"text\"},\"a\":[3]}",
+      "\"text\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20ac\\u0000end\"",
+  };
+  Bytecode *bytecode = compile_string(
+      "import json\n"
+      "set parsed to call parse_json with input\n"
+      "set encoded to call json.to_json with parsed\n"
+      "set decoded to encoded.parse_json()\n"
+      "set expected to call json.parse_json with input\n");
+  ASSERT_PTR_NOT_NULL(bytecode);
+  for (size_t i = 0; i < sizeof(documents) / sizeof(documents[0]); i++) {
+    size_t before = gc_get_object_count();
+    KronosVM *vm = vm_new();
+    ASSERT_PTR_NOT_NULL(vm);
+    KronosValue *input = value_new_string(documents[i], strlen(documents[i]));
+    ASSERT_PTR_NOT_NULL(input);
+    ASSERT_INT_EQ(vm_set_global(vm, "input", input, false, NULL), 0);
+    value_release(input);
+    ASSERT_INT_EQ(vm_execute(vm, bytecode), 0);
+    KronosValue *parsed = vm_get_global(vm, "parsed");
+    KronosValue *decoded = vm_get_global(vm, "decoded");
+    KronosValue *expected = vm_get_global(vm, "expected");
+    ASSERT_PTR_NOT_NULL(parsed);
+    ASSERT_PTR_NOT_NULL(decoded);
+    ASSERT_PTR_NOT_NULL(expected);
+    ASSERT_TRUE(value_equals(parsed, decoded));
+    ASSERT_TRUE(value_equals(parsed, expected));
+    vm_free(vm);
+    ASSERT_EQ(gc_get_object_count(), before);
+  }
+  bytecode_free(bytecode);
 }
 
 TEST(vm_core_stdlib_time_and_system_modules) {

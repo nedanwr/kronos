@@ -2116,6 +2116,7 @@ int builtin_exit(KronosVM *vm, uint8_t arg_count) {
 
 typedef struct {
   const char *cursor;
+  const char *end;
   const char *error;
 } JsonParser;
 
@@ -2150,8 +2151,17 @@ static bool json_buffer_append(JsonBuffer *buffer, const char *text,
 }
 
 static void json_skip_space(JsonParser *parser) {
-  while (isspace((unsigned char)*parser->cursor))
+  while (parser->cursor < parser->end &&
+         isspace((unsigned char)*parser->cursor))
     parser->cursor++;
+}
+
+/* Consume only a matching input byte; failure never advances the cursor. */
+static bool json_consume(JsonParser *parser, char character) {
+  if (parser->cursor == parser->end || *parser->cursor != character)
+    return false;
+  parser->cursor++;
+  return true;
 }
 
 static bool json_append_utf8(JsonBuffer *buffer, unsigned codepoint) {
@@ -2184,10 +2194,10 @@ static int json_hex_digit(char character) {
 }
 
 static KronosValue *json_parse_string(JsonParser *parser) {
-  if (*parser->cursor++ != '"')
+  if (!json_consume(parser, '"'))
     return NULL;
   JsonBuffer buffer = {0};
-  while (*parser->cursor && *parser->cursor != '"') {
+  while (parser->cursor < parser->end && *parser->cursor != '"') {
     unsigned char character = (unsigned char)*parser->cursor++;
     if (character < 0x20) {
       parser->error = "Unescaped control character in JSON string";
@@ -2203,6 +2213,11 @@ static KronosValue *json_parse_string(JsonParser *parser) {
       }
       continue;
     }
+    if (parser->cursor == parser->end) {
+      parser->error = "Unterminated escape in JSON string";
+      free(buffer.data);
+      return NULL;
+    }
     char escape = *parser->cursor++;
     const char *replacement = NULL;
     switch (escape) {
@@ -2216,6 +2231,11 @@ static KronosValue *json_parse_string(JsonParser *parser) {
     case 't': replacement = "\t"; break;
     case 'u': {
       unsigned codepoint = 0;
+      if (parser->end - parser->cursor < 4) {
+        parser->error = "Invalid Unicode escape in JSON string";
+        free(buffer.data);
+        return NULL;
+      }
       for (int i = 0; i < 4; i++) {
         int digit = json_hex_digit(parser->cursor[i]);
         if (digit < 0) {
@@ -2249,12 +2269,11 @@ static KronosValue *json_parse_string(JsonParser *parser) {
       return NULL;
     }
   }
-  if (*parser->cursor != '"') {
+  if (!json_consume(parser, '"')) {
     parser->error = "Unterminated JSON string";
     free(buffer.data);
     return NULL;
   }
-  parser->cursor++;
   KronosValue *value = value_new_string(buffer.data ? buffer.data : "",
                                         buffer.length);
   free(buffer.data);
@@ -2268,38 +2287,40 @@ static KronosValue *json_parse_value(JsonParser *parser, int depth);
 static KronosValue *json_parse_number(JsonParser *parser) {
   const char *start = parser->cursor;
   const char *cursor = start;
-  if (*cursor == '-')
+  if (cursor < parser->end && *cursor == '-')
     cursor++;
+  if (cursor == parser->end)
+    return NULL;
   if (*cursor == '0') {
     cursor++;
-    if (isdigit((unsigned char)*cursor)) {
+    if (cursor < parser->end && isdigit((unsigned char)*cursor)) {
       parser->error = "JSON numbers cannot contain leading zeros";
       return NULL;
     }
   } else if (*cursor >= '1' && *cursor <= '9') {
-    while (isdigit((unsigned char)*cursor))
+    while (cursor < parser->end && isdigit((unsigned char)*cursor))
       cursor++;
   } else {
     return NULL;
   }
-  if (*cursor == '.') {
+  if (cursor < parser->end && *cursor == '.') {
     cursor++;
-    if (!isdigit((unsigned char)*cursor)) {
+    if (cursor == parser->end || !isdigit((unsigned char)*cursor)) {
       parser->error = "JSON fraction requires a digit";
       return NULL;
     }
-    while (isdigit((unsigned char)*cursor))
+    while (cursor < parser->end && isdigit((unsigned char)*cursor))
       cursor++;
   }
-  if (*cursor == 'e' || *cursor == 'E') {
+  if (cursor < parser->end && (*cursor == 'e' || *cursor == 'E')) {
     cursor++;
-    if (*cursor == '+' || *cursor == '-')
+    if (cursor < parser->end && (*cursor == '+' || *cursor == '-'))
       cursor++;
-    if (!isdigit((unsigned char)*cursor)) {
+    if (cursor == parser->end || !isdigit((unsigned char)*cursor)) {
       parser->error = "JSON exponent requires a digit";
       return NULL;
     }
-    while (isdigit((unsigned char)*cursor))
+    while (cursor < parser->end && isdigit((unsigned char)*cursor))
       cursor++;
   }
 
@@ -2322,8 +2343,7 @@ static KronosValue *json_parse_array(JsonParser *parser, int depth) {
     return NULL;
   }
   json_skip_space(parser);
-  if (*parser->cursor == ']') {
-    parser->cursor++;
+  if (json_consume(parser, ']')) {
     return list;
   }
   while (true) {
@@ -2347,11 +2367,10 @@ static KronosValue *json_parse_array(JsonParser *parser, int depth) {
     }
     list->as.list.items[list->as.list.count++] = item;
     json_skip_space(parser);
-    if (*parser->cursor == ']') {
-      parser->cursor++;
+    if (json_consume(parser, ']')) {
       return list;
     }
-    if (*parser->cursor++ != ',') {
+    if (!json_consume(parser, ',')) {
       value_release(list);
       parser->error = "Expected ',' or ']' in JSON array";
       return NULL;
@@ -2368,19 +2387,22 @@ static KronosValue *json_parse_object(JsonParser *parser, int depth) {
     return NULL;
   }
   json_skip_space(parser);
-  if (*parser->cursor == '}') {
-    parser->cursor++;
+  if (json_consume(parser, '}')) {
     return map;
   }
   while (true) {
-    if (*parser->cursor != '"') {
+    if (parser->cursor == parser->end || *parser->cursor != '"') {
       value_release(map);
       parser->error = "JSON object keys must be strings";
       return NULL;
     }
     KronosValue *key = json_parse_string(parser);
+    if (!key) {
+      value_release(map);
+      return NULL;
+    }
     json_skip_space(parser);
-    if (!key || *parser->cursor++ != ':') {
+    if (!json_consume(parser, ':')) {
       value_release(key);
       value_release(map);
       if (!parser->error)
@@ -2399,11 +2421,10 @@ static KronosValue *json_parse_object(JsonParser *parser, int depth) {
     value_release(key);
     value_release(value);
     json_skip_space(parser);
-    if (*parser->cursor == '}') {
-      parser->cursor++;
+    if (json_consume(parser, '}')) {
       return map;
     }
-    if (*parser->cursor++ != ',') {
+    if (!json_consume(parser, ',')) {
       value_release(map);
       parser->error = "Expected ',' or '}' in JSON object";
       return NULL;
@@ -2418,21 +2439,26 @@ static KronosValue *json_parse_value(JsonParser *parser, int depth) {
     return NULL;
   }
   json_skip_space(parser);
+  if (parser->cursor == parser->end) {
+    parser->error = "Unexpected end of JSON input";
+    return NULL;
+  }
   if (*parser->cursor == '"')
     return json_parse_string(parser);
   if (*parser->cursor == '[')
     return json_parse_array(parser, depth);
   if (*parser->cursor == '{')
     return json_parse_object(parser, depth);
-  if (strncmp(parser->cursor, "true", 4) == 0) {
+  size_t remaining = (size_t)(parser->end - parser->cursor);
+  if (remaining >= 4 && memcmp(parser->cursor, "true", 4) == 0) {
     parser->cursor += 4;
     return value_new_bool(true);
   }
-  if (strncmp(parser->cursor, "false", 5) == 0) {
+  if (remaining >= 5 && memcmp(parser->cursor, "false", 5) == 0) {
     parser->cursor += 5;
     return value_new_bool(false);
   }
-  if (strncmp(parser->cursor, "null", 4) == 0) {
+  if (remaining >= 4 && memcmp(parser->cursor, "null", 4) == 0) {
     parser->cursor += 4;
     return value_new_nil();
   }
@@ -2549,10 +2575,13 @@ int builtin_parse_json(KronosVM *vm, uint8_t arg_count) {
     return vm_error(vm, KRONOS_ERR_RUNTIME,
                     "Function 'parse_json' requires a string argument");
   }
-  JsonParser parser = {text->as.string.data, NULL};
+  JsonParser parser = {.cursor = text->as.string.data,
+                       .end = text->as.string.data + text->as.string.length,
+                       .error = NULL};
   KronosValue *result = json_parse_value(&parser, 0);
-  json_skip_space(&parser);
-  if (!result || *parser.cursor != '\0') {
+  if (result)
+    json_skip_space(&parser);
+  if (!result || parser.cursor != parser.end) {
     value_release(result);
     value_release(text);
     return vm_errorf(vm, KRONOS_ERR_RUNTIME, "Invalid JSON: %s",

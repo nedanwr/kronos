@@ -71,6 +71,9 @@ jobs:
           test -f ./kronos
           echo "✓ Kronos binary created"
 
+      - name: Test JSON parsing through the CLI
+        run: make test-json
+
       - name: Run passing integration tests
         run: |
           for test_file in tests/integration/pass/*.kr; do

@@ -696,6 +696,39 @@ TEST(lsp_method_chaining_completion_signature_hover_and_diagnostics) {
   free(hover);
 }
 
+TEST(lsp_json_malformed_payloads_and_edit_recovery) {
+  /* JSON payload validity is a runtime concern. The LSP must accept these
+   * well-formed Kronos strings and remain responsive during subsequent edits. */
+  const char *code =
+      "import json\n"
+      "set a to call parse_json with \"[1\"\n"
+      "set b to call json.parse_json with \"{\\\"x\\\"\"\n"
+      "set c to \"\\\"abc\\\\\".parse_json()\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+
+  char *completion = lsp_completion(g_ctx, 1, 14);
+  ASSERT_PTR_NOT_NULL(completion);
+  ASSERT_TRUE(lsp_is_valid_json(completion));
+  ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"parse_json\""));
+  free(completion);
+
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
+      "import json\n"
+      "set a to call parse_json with \"[1]\"\n"
+      "set b to call json.parse_json with \"{\\\"x\\\":1}\"\n"
+      "set c to \"\\\"abc\\\"\".parse_json()\n"));
+  diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+}
+
 TEST(lsp_completion_includes_core_stdlib_0_6_functions) {
   const char *code = "set value to 1\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));

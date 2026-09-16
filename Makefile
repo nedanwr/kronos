@@ -182,6 +182,10 @@ tests/unit/%.o: tests/unit/%.c
 test-unit: $(TEST_TARGET)
 	./$(TEST_TARGET)
 
+.PHONY: test-json
+test-json: $(TARGET)
+	python3 tests/cli/test_json.py
+
 # LSP test sources
 TEST_LSP_SRC = tests/lsp/test_lsp_framework.c tests/lsp/test_lsp_features.c
 TEST_LSP_OBJ = $(TEST_LSP_SRC:.c=.o)

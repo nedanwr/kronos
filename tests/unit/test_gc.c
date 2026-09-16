@@ -232,11 +232,16 @@ TEST(gc_cleanup_nested_list) {
   parent->as.list.items[parent->as.list.count] = child;
   parent->as.list.count++;
 
+  // Drop the test's reference, leaving only the parent's ownership. Cleanup
+  // intentionally preserves objects with additional external references.
+  value_release(child);
+  ASSERT_EQ(child->refcount, 1);
+
   // Both objects are tracked by GC
   // When gc_cleanup runs, it may free child before parent (depending on
   // tracking order), but value_finalize should not try to access the
   // already-freed child. This should not crash or cause UAF.
   gc_cleanup();
 
-  // If we get here without crashing, the fix worked
+  ASSERT_EQ(gc_get_object_count(), 0);
 }
