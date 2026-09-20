@@ -142,7 +142,7 @@ These functions are available globally or through the `string` module.
 | Function | Description |
 | --- | --- |
 | `find(text, substring)` | First byte index, or `-1` when absent |
-| `rfind(text, substring)` | Last byte index, or `-1` when absent |
+| `rfind(text, substring)` | Last byte index, or `-1` when absent; an empty substring returns the text's byte length |
 | `count(text, substring)` | Number of non-overlapping occurrences |
 | `capitalize(text)` | Uppercase the first character and lowercase the remainder |
 | `title(text)` | Capitalize each whitespace-separated word |
@@ -152,4 +152,18 @@ import string
 set first to call string.find with "banana", "na"       # 2
 set last to call string.rfind with "banana", "na"       # 4
 set heading to call string.title with "hello world"      # "Hello World"
+```
+
+`rfind` considers overlapping matches and returns a zero-based byte offset.
+An empty search returns the receiver's byte length, including `0` for an empty
+receiver. UTF-8 characters can occupy multiple bytes, and embedded NUL bytes
+are included in the search. Direct, module-qualified, and method calls follow
+the same rules.
+
+```kronos
+set end_index to call rfind with "abc", ""              # 3
+set empty to call string.rfind with "", ""              # 0
+set byte_end to "café".rfind("")                        # 5
+set overlap to "banana".rfind("ana")                    # 3
+set missing to "".rfind("a")                            # -1
 ```

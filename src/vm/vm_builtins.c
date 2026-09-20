@@ -1663,19 +1663,32 @@ int builtin_rfind(KronosVM *vm, uint8_t arg_count) {
   int status = pop_string_pair(vm, arg_count, "rfind", &text, &needle);
   if (status != 0)
     return status;
-  const char *last = NULL;
-  const char *cursor = text->as.string.data;
-  while (true) {
-    const char *match = strstr(cursor, needle->as.string.data);
-    if (!match)
-      break;
-    last = match;
-    cursor = match + (needle->as.string.length > 0 ? 1 : 0);
-    if (needle->as.string.length == 0 && *cursor == '\0')
-      break;
+  size_t text_length = text->as.string.length;
+  size_t needle_length = needle->as.string.length;
+  double index = -1.0;
+  if (needle_length == 0) {
+    // The last empty match is at the receiver's byte length.
+    index = (double)text_length;
+  } else if (needle_length <= text_length) {
+    // Use stored lengths so embedded NUL bytes remain ordinary string bytes.
+    size_t offset = text_length - needle_length;
+    while (true) {
+      if (memcmp(text->as.string.data + offset, needle->as.string.data,
+                 needle_length) == 0) {
+        index = (double)offset;
+        break;
+      }
+      if (offset == 0)
+        break;
+      offset--;
+    }
   }
-  double index = last ? (double)(last - text->as.string.data) : -1.0;
   KronosValue *result = value_new_number(index);
+  if (!result) {
+    value_release(text);
+    value_release(needle);
+    return vm_error(vm, KRONOS_ERR_INTERNAL, "Failed to allocate result");
+  }
   PUSH_OR_RETURN_WITH_CLEANUP(vm, result, value_release(result);
                               value_release(text); value_release(needle););
   value_release(result);

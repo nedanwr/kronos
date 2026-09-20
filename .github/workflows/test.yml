@@ -74,6 +74,9 @@ jobs:
       - name: Test JSON parsing through the CLI
         run: make test-json
 
+      - name: Test rfind through the CLI with timeouts
+        run: make test-rfind
+
       - name: Run passing integration tests
         run: |
           for test_file in tests/integration/pass/*.kr; do

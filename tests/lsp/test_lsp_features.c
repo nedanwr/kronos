@@ -696,6 +696,45 @@ TEST(lsp_method_chaining_completion_signature_hover_and_diagnostics) {
   free(hover);
 }
 
+TEST(lsp_rfind_empty_search_and_edit_recovery) {
+  const char *code =
+      "import string\n"
+      "set a to call rfind with \"abc\", \"\"\n"
+      "set b to call string.rfind with \"\", \"\"\n"
+      "set c to \"  café  \".trim().rfind(\"\").to_string()\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+
+  char *completion = lsp_completion(g_ctx, 1, 14);
+  ASSERT_PTR_NOT_NULL(completion);
+  ASSERT_TRUE(lsp_is_valid_json(completion));
+  ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"rfind\""));
+  free(completion);
+
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
+      "import string\n"
+      "set a to call rfind with \"abc\", \"a\"\n"
+      "set b to call string.rfind with \"banana\", \"ana\"\n"
+      "set c to \"  café  \".trim().rfind(\"f\").to_string()\n"));
+  diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+
+  // Editing back to the previously hanging inputs must also remain valid.
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", code));
+  diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+}
+
 TEST(lsp_json_malformed_payloads_and_edit_recovery) {
   /* JSON payload validity is a runtime concern. The LSP must accept these
    * well-formed Kronos strings and remain responsive during subsequent edits. */

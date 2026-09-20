@@ -186,6 +186,10 @@ test-unit: $(TEST_TARGET)
 test-json: $(TARGET)
 	python3 tests/cli/test_json.py
 
+.PHONY: test-rfind
+test-rfind: $(TARGET)
+	python3 tests/cli/test_rfind.py
+
 # LSP test sources
 TEST_LSP_SRC = tests/lsp/test_lsp_framework.c tests/lsp/test_lsp_features.c
 TEST_LSP_OBJ = $(TEST_LSP_SRC:.c=.o)

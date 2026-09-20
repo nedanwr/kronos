@@ -463,6 +463,61 @@ TEST(vm_core_stdlib_math_and_string_modules) {
   vm_free(vm);
 }
 
+TEST(vm_rfind_byte_boundaries_and_cleanup_all_call_forms) {
+  const char *sources[] = {
+      "set result to call rfind with text, needle\n",
+      "import string\nset result to call string.rfind with text, needle\n",
+      "set result to text.rfind(needle)\n",
+  };
+  const struct {
+    const char *text;
+    size_t text_length;
+    const char *needle;
+    size_t needle_length;
+    double expected;
+  } cases[] = {
+      {"abc", 3, "", 0, 3}, {"", 0, "", 0, 0},
+      {"", 0, "a", 1, -1}, {"abc", 3, "x", 1, -1},
+      {"abc", 3, "abcd", 4, -1}, {"abc", 3, "abc", 3, 0},
+      {"abc", 3, "a", 1, 0}, {"abc", 3, "c", 1, 2},
+      {"banana", 6, "ana", 3, 3}, {"aaaa", 4, "aa", 2, 2},
+      {"caf\xc3\xa9", 5, "", 0, 5},
+      {"\xc3\xa9\xc3\xa9", 4, "\xc3\xa9", 2, 2},
+      {"a\0b", 3, "", 0, 3}, {"a\0b", 3, "b", 1, 2},
+      {"a\0b", 3, "\0", 1, 1}, {"a\0b\0b", 5, "\0b", 2, 3},
+      {"a\0b", 3, "a\0c", 3, -1}, {"abc", 3, "\0", 1, -1},
+      {"", 0, "\0", 1, -1}, {"\0", 1, "\0", 1, 0},
+  };
+  for (size_t form = 0; form < sizeof(sources) / sizeof(sources[0]); form++) {
+    Bytecode *bytecode = compile_string(sources[form]);
+    ASSERT_PTR_NOT_NULL(bytecode);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+      size_t before = gc_get_object_count();
+      KronosVM *vm = vm_new();
+      ASSERT_PTR_NOT_NULL(vm);
+      // Exact-size allocations let sanitizers check each search boundary.
+      KronosValue *text = value_new_string(cases[i].text, cases[i].text_length);
+      KronosValue *needle =
+          value_new_string(cases[i].needle, cases[i].needle_length);
+      ASSERT_PTR_NOT_NULL(text);
+      ASSERT_PTR_NOT_NULL(needle);
+      ASSERT_INT_EQ(vm_set_global(vm, "text", text, false, NULL), 0);
+      ASSERT_INT_EQ(vm_set_global(vm, "needle", needle, false, NULL), 0);
+      value_release(text);
+      value_release(needle);
+      ASSERT_INT_EQ(vm_execute(vm, bytecode), 0);
+      KronosValue *result = vm_get_global(vm, "result");
+      ASSERT_PTR_NOT_NULL(result);
+      ASSERT_EQ(result->type, VAL_NUMBER);
+      ASSERT_DOUBLE_EQ(result->as.number, cases[i].expected);
+      vm_free(vm);
+      // Check before collection could conceal a leaked reference.
+      ASSERT_EQ(gc_get_object_count(), before);
+    }
+    bytecode_free(bytecode);
+  }
+}
+
 TEST(vm_core_stdlib_collections_module) {
   KronosVM *vm = vm_new();
   ASSERT_PTR_NOT_NULL(vm);
