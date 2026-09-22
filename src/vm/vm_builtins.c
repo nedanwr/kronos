@@ -2187,11 +2187,17 @@ static bool json_append_utf8(JsonBuffer *buffer, unsigned codepoint) {
     bytes[0] = (char)(0xc0 | (codepoint >> 6));
     bytes[1] = (char)(0x80 | (codepoint & 0x3f));
     length = 2;
-  } else {
+  } else if (codepoint <= 0xffff) {
     bytes[0] = (char)(0xe0 | (codepoint >> 12));
     bytes[1] = (char)(0x80 | ((codepoint >> 6) & 0x3f));
     bytes[2] = (char)(0x80 | (codepoint & 0x3f));
     length = 3;
+  } else {
+    bytes[0] = (char)(0xf0 | (codepoint >> 18));
+    bytes[1] = (char)(0x80 | ((codepoint >> 12) & 0x3f));
+    bytes[2] = (char)(0x80 | ((codepoint >> 6) & 0x3f));
+    bytes[3] = (char)(0x80 | (codepoint & 0x3f));
+    length = 4;
   }
   return json_buffer_append(buffer, bytes, length);
 }
@@ -2204,6 +2210,26 @@ static int json_hex_digit(char character) {
   if (character >= 'A' && character <= 'F')
     return character - 'A' + 10;
   return -1;
+}
+
+/* Read one UTF-16 code unit, advancing only after all four digits are valid. */
+static bool json_parse_hex4(JsonParser *parser, unsigned *codeunit) {
+  if (parser->end - parser->cursor < 4) {
+    parser->error = "Invalid Unicode escape in JSON string";
+    return false;
+  }
+  unsigned value = 0;
+  for (int i = 0; i < 4; i++) {
+    int digit = json_hex_digit(parser->cursor[i]);
+    if (digit < 0) {
+      parser->error = "Invalid Unicode escape in JSON string";
+      return false;
+    }
+    value = value * 16u + (unsigned)digit;
+  }
+  parser->cursor += 4;
+  *codeunit = value;
+  return true;
 }
 
 static KronosValue *json_parse_string(JsonParser *parser) {
@@ -2244,23 +2270,29 @@ static KronosValue *json_parse_string(JsonParser *parser) {
     case 't': replacement = "\t"; break;
     case 'u': {
       unsigned codepoint = 0;
-      if (parser->end - parser->cursor < 4) {
-        parser->error = "Invalid Unicode escape in JSON string";
+      if (!json_parse_hex4(parser, &codepoint)) {
         free(buffer.data);
         return NULL;
       }
-      for (int i = 0; i < 4; i++) {
-        int digit = json_hex_digit(parser->cursor[i]);
-        if (digit < 0) {
-          parser->error = "Invalid Unicode escape in JSON string";
+      if (codepoint >= 0xd800 && codepoint <= 0xdbff) {
+        if (!json_consume(parser, '\\') || !json_consume(parser, 'u')) {
+          parser->error = "Expected low surrogate escape in JSON string";
           free(buffer.data);
           return NULL;
         }
-        codepoint = codepoint * 16u + (unsigned)digit;
-      }
-      parser->cursor += 4;
-      if (codepoint >= 0xd800 && codepoint <= 0xdfff) {
-        parser->error = "JSON surrogate pairs are not supported";
+        unsigned low;
+        if (!json_parse_hex4(parser, &low)) {
+          free(buffer.data);
+          return NULL;
+        }
+        if (low < 0xdc00 || low > 0xdfff) {
+          parser->error = "Invalid low surrogate in JSON string";
+          free(buffer.data);
+          return NULL;
+        }
+        codepoint = 0x10000u + ((codepoint - 0xd800u) << 10) + (low - 0xdc00u);
+      } else if (codepoint >= 0xdc00 && codepoint <= 0xdfff) {
+        parser->error = "Unexpected low surrogate in JSON string";
         free(buffer.data);
         return NULL;
       }

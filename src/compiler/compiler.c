@@ -3391,37 +3391,24 @@ static void compile_try_statement(Compiler *c, const ASTNode *node) {
     }
   }
 
-  // If finally exists, emit finally handler
+  /* Both normal completion and caught errors must consume the handler, even
+   * without a user-written finally block. OP_FINALLY performs that cleanup. */
+  size_t finally_start_pos = c->bytecode->count;
+  size_t finally_offset = finally_start_pos - (finally_jump_pos + 2);
+  if (finally_offset > UINT16_MAX) {
+    compiler_set_error(c, "Finally block too far away");
+    return;
+  }
+  c->bytecode->code[finally_jump_pos] = (uint8_t)((finally_offset >> 8) & 0xFF);
+  c->bytecode->code[finally_jump_pos + 1] = (uint8_t)(finally_offset & 0xFF);
+  emit_byte(c, OP_FINALLY);
+
   if (node->as.try_stmt.finally_block) {
-    size_t finally_start_pos = c->bytecode->count;
-
-    // Patch OP_TRY_EXIT to jump to finally
-    size_t finally_offset = finally_start_pos - (finally_jump_pos + 2);
-    if (finally_offset > UINT16_MAX) {
-      compiler_set_error(c, "Finally block too far away");
-      return;
-    }
-    c->bytecode->code[finally_jump_pos] =
-        (uint8_t)((finally_offset >> 8) & 0xFF);
-    c->bytecode->code[finally_jump_pos + 1] = (uint8_t)(finally_offset & 0xFF);
-
-    emit_byte(c, OP_FINALLY);
-
-    // Compile finally block
     compile_reachable_block(c, node->as.try_stmt.finally_block,
                             node->as.try_stmt.finally_block_size);
     if (compiler_has_error(c)) {
       return;
     }
-  } else {
-    // No finally, patch OP_TRY_EXIT to jump past exception handler
-    size_t skip_offset = c->bytecode->count - (finally_jump_pos + 2);
-    if (skip_offset > UINT16_MAX) {
-      compiler_set_error(c, "Try block too large");
-      return;
-    }
-    c->bytecode->code[finally_jump_pos] = (uint8_t)((skip_offset >> 8) & 0xFF);
-    c->bytecode->code[finally_jump_pos + 1] = (uint8_t)(skip_offset & 0xFF);
   }
 }
 

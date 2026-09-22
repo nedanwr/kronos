@@ -694,6 +694,137 @@ TEST(vm_json_valid_boundaries_and_round_trips) {
   bytecode_free(bytecode);
 }
 
+TEST(vm_repeated_catches_release_exception_handlers) {
+  size_t before = gc_get_object_count();
+  Bytecode *bytecode = compile_string(
+      "let caught to 0\n"
+      "let finalized to 0\n"
+      "for i in range 1 to 100:\n"
+      "    try:\n"
+      "        try:\n"
+      "            raise \"inner\"\n"
+      "        catch err:\n"
+      "            let caught to caught plus 1\n"
+      "        try:\n"
+      "            let caught to caught plus 0\n"
+      "        catch err:\n"
+      "            raise \"unexpected\"\n"
+      "    finally:\n"
+      "        let finalized to finalized plus 1\n"
+      "try:\n"
+      "    raise \"last\"\n"
+      "catch err:\n"
+      "    let caught to caught plus 1\n");
+  ASSERT_PTR_NOT_NULL(bytecode);
+  KronosVM *vm = vm_new();
+  ASSERT_PTR_NOT_NULL(vm);
+  ASSERT_INT_EQ(vm_execute(vm, bytecode), 0);
+  ASSERT_DOUBLE_EQ(vm_get_global(vm, "caught")->as.number, 101.0);
+  ASSERT_DOUBLE_EQ(vm_get_global(vm, "finalized")->as.number, 100.0);
+  ASSERT_EQ(vm->exception_handler_count, 0);
+  vm_free(vm);
+  bytecode_free(bytecode);
+  ASSERT_EQ(gc_get_object_count(), before);
+}
+
+TEST(vm_json_surrogate_pairs_and_utf8_round_trips) {
+  const struct {
+    const char *escaped;
+    const char *utf8;
+    size_t length;
+  } cases[] = {
+      {"\\uD800\\uDC00", "\xf0\x90\x80\x80", 4}, /* U+10000 */
+      {"\\uD800\\uDFFF", "\xf0\x90\x8f\xbf", 4}, /* U+103FF */
+      {"\\uDBFF\\uDC00", "\xf4\x8f\xb0\x80", 4}, /* U+10FC00 */
+      {"\\uDBFF\\uDFFF", "\xf4\x8f\xbf\xbf", 4}, /* U+10FFFF */
+      {"\\ud83D\\uDe00", "😀", 4},
+      {"\\uD834\\uDD1E", "𝄞", 4},
+      {"\\u007f\\u0080\\u07ff\\u0800\\ud7ff\\ue000\\uffff",
+       "\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xef\xbf\xbf", 17},
+      {"x\\u0000\\uD83D\\uDE00\\uD834\\uDD1Ey", "x\0😀𝄞y", 11},
+  };
+  const char *sources[] = {
+      "set parsed to call parse_json with input\n",
+      "import json\nset parsed to call json.parse_json with input\n",
+      "set parsed to input.parse_json()\n",
+  };
+  for (size_t form = 0; form < sizeof(sources) / sizeof(sources[0]); form++) {
+    char source[256];
+    snprintf(source, sizeof(source), "%s%s", sources[form],
+             "set decoded to parsed.to_json().parse_json()\n");
+    Bytecode *bytecode = compile_string(source);
+    ASSERT_PTR_NOT_NULL(bytecode);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+      /* Parse escaped and literal UTF-8 using exact-size runtime allocations. */
+      for (int literal = 0; literal < 2; literal++) {
+        size_t before = gc_get_object_count();
+        char document[256];
+        size_t length = literal ? cases[i].length : strlen(cases[i].escaped);
+        document[0] = '"';
+        memcpy(document + 1, literal ? cases[i].utf8 : cases[i].escaped, length);
+        document[length + 1] = '"';
+        /* A literal NUL is invalid JSON; use the escaped variant for this case. */
+        if (literal && memchr(cases[i].utf8, '\0', cases[i].length))
+          continue;
+        KronosVM *vm = vm_new();
+        ASSERT_PTR_NOT_NULL(vm);
+        KronosValue *input = value_new_string(document, length + 2);
+        ASSERT_PTR_NOT_NULL(input);
+        ASSERT_INT_EQ(vm_set_global(vm, "input", input, false, NULL), 0);
+        value_release(input);
+        ASSERT_INT_EQ(vm_execute(vm, bytecode), 0);
+        KronosValue *parsed = vm_get_global(vm, "parsed");
+        KronosValue *decoded = vm_get_global(vm, "decoded");
+        ASSERT_PTR_NOT_NULL(parsed);
+        ASSERT_PTR_NOT_NULL(decoded);
+        ASSERT_INT_EQ(parsed->type, VAL_STRING);
+        ASSERT_EQ(parsed->as.string.length, cases[i].length);
+        ASSERT_TRUE(memcmp(parsed->as.string.data, cases[i].utf8, cases[i].length) == 0);
+        ASSERT_TRUE(value_equals(parsed, decoded));
+        vm_free(vm);
+        ASSERT_EQ(gc_get_object_count(), before);
+      }
+    }
+    bytecode_free(bytecode);
+  }
+}
+
+TEST(vm_json_surrogate_errors_and_truncation_cleanup) {
+  const char *invalid[] = {
+      "\"\\uD800\"", "\"\\uDBFF\"", "\"\\uDC00\"", "\"\\uDFFF\"",
+      "\"\\uDE00\\uD83D\"", "\"\\uD800\\uD800\"",
+      "\"\\uD800\\uDBFF\"", "\"\\uD800\\uE000\"", "\"\\uD800\\u0000\"",
+      "\"\\uD800x\\uDC00\"", "\"\\uD800 \\uDC00\"",
+      "\"\\uD800\\n\"", "\"\\uD800\\UDC00\"", "\"\\uD800\\\\uDC00\"",
+      "\"\\uD800\\uDC0g\"", "\"\\uD800\\u-123\"",
+      "\"\\uD83D\\uDE00\\uDC00\"", "\"\\uD83D\\uDE00\\uD800\"",
+      "{\"ok\":[1,2],\"\\uD800\":0}",
+      "{\"ok\":[1,2],\"bad\":[\"allocated\",\"\\uDC00\"]}",
+  };
+  const char *documents[] = {
+      "\"prefix\\uD83D\\uDE00suffix\"",
+      "[\"allocated\",{\"\\uDBFF\\uDFFF\":\"\\uD800\\uDC00\"}]",
+  };
+  const char *sources[] = {
+      "set result to call parse_json with input\n",
+      "import json\nset result to call json.parse_json with input\n",
+      "set result to input.parse_json()\n",
+  };
+  for (size_t form = 0; form < sizeof(sources) / sizeof(sources[0]); form++) {
+    Bytecode *bytecode = compile_string(sources[form]);
+    ASSERT_PTR_NOT_NULL(bytecode);
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++)
+      ASSERT_TRUE(json_rejects_without_leaking(bytecode, invalid[i], strlen(invalid[i])));
+    for (size_t i = 0; i < sizeof(documents) / sizeof(documents[0]); i++) {
+      for (size_t length = 0; length < strlen(documents[i]); length++)
+        ASSERT_TRUE(json_rejects_without_leaking(bytecode, documents[i], length));
+    }
+    const char embedded_nul[] = "\"\\uD800\\uDC\0F\"";
+    ASSERT_TRUE(json_rejects_without_leaking(bytecode, embedded_nul, sizeof(embedded_nul) - 1));
+    bytecode_free(bytecode);
+  }
+}
+
 TEST(vm_core_stdlib_time_and_system_modules) {
   KronosVM *vm = vm_new();
   ASSERT_PTR_NOT_NULL(vm);

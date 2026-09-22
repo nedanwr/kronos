@@ -814,6 +814,41 @@ TEST(lsp_json_malformed_payloads_and_edit_recovery) {
   free(diag);
 }
 
+TEST(lsp_json_surrogate_payloads_and_edit_recovery) {
+  const char *documents[] = {
+      "import json\n"
+      "set a to call parse_json with \"\\\"\\\\uD83D\\\\uDE00\\\"\"\n"
+      "set b to call json.parse_json with \"{\\\"\\\\uD834\\\\uDD1E\\\":1}\"\n"
+      "set c to \"\\\"😀\\\"\".parse_json().to_json().parse_json()\n",
+      /* Invalid JSON is still valid Kronos source; validation happens at runtime. */
+      "import json\n"
+      "set a to call parse_json with \"\\\"\\\\uD800\\\"\"\n"
+      "set b to call json.parse_json with \"\\\"\\\\uDC00\\\"\"\n"
+      "set c to \"\\\"\\\\uD83D\\\\uDE\".parse_json().to_json()\n",
+      "import json\n"
+      "set a to call parse_json with \"\\\"\\\\uDBFF\\\\uDFFF\\\"\"\n"
+      "set b to call json.parse_json with \"\\\"𝄞\\\"\"\n"
+      "set c to \"\\\"\\\\uD83D\\\\uDE00\\\"\".parse_json().to_json()\n",
+  };
+  for (size_t i = 0; i < sizeof(documents) / sizeof(documents[0]); i++) {
+    if (i == 0)
+      ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", documents[i]));
+    else
+      ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", documents[i]));
+    char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+    ASSERT_PTR_NOT_NULL(diag);
+    ASSERT_TRUE(lsp_is_valid_json(diag));
+    ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+    free(diag);
+    char *completion = lsp_completion(g_ctx, 1, 14);
+    ASSERT_PTR_NOT_NULL(completion);
+    ASSERT_TRUE(lsp_is_valid_json(completion));
+    ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"parse_json\""));
+    ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"to_json\""));
+    free(completion);
+  }
+}
+
 TEST(lsp_completion_includes_core_stdlib_0_6_functions) {
   const char *code = "set value to 1\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));

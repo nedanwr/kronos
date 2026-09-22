@@ -46,3 +46,13 @@ set encoded to call json.to_json with data
 ```
 
 JSON objects map to maps, arrays to lists, and JSON strings, numbers, booleans, and null map to their corresponding Kronos values. Serialization requires string map keys and rejects functions, channels, ranges, and non-finite numbers.
+
+JSON strings and object keys accept literal UTF-8 and Unicode escapes. A high surrogate (`\uD800`–`\uDBFF`) must be immediately followed by a low surrogate (`\uDC00`–`\uDFFF`); the pair decodes to one UTF-8 character. Isolated, reversed, malformed, or truncated surrogate escapes raise a catchable `Invalid JSON:` runtime error.
+
+```kronos
+set emoji to call json.parse_json with "\"\\uD83D\\uDE00\""
+print emoji # 😀
+print emoji.to_json().parse_json() is equal "😀" # true
+```
+
+Escaped and literal representations produce equal string values, including in nested arrays and object keys. `to_json` emits these characters as UTF-8, so a parse/serialize/parse round trip preserves their values, but need not preserve the original escape spelling or whitespace. Lists and tuples serialize as JSON arrays; parsing an array produces a list.
