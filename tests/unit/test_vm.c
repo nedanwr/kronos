@@ -718,17 +718,38 @@ TEST(vm_core_stdlib_time_and_system_modules) {
 }
 
 TEST(vm_core_stdlib_exit_requests_clean_halt) {
+  const char *sources[] = {
+      "import os\ncall os.exit\nset unreachable to true\n",
+      "import os\ncall os.exit with 0\nset unreachable to true\n",
+      "import os\ncall os.exit with 7\nset unreachable to true\n",
+      "import os\ncall os.exit with 255\nset unreachable to true\n",
+  };
+  const int statuses[] = {0, 0, 7, 255};
+  for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
+    size_t before = gc_get_object_count();
+    KronosVM *vm = vm_new();
+    ASSERT_PTR_NOT_NULL(vm);
+    Bytecode *bytecode = compile_string(sources[i]);
+    ASSERT_PTR_NOT_NULL(bytecode);
+    // An exit request returns control to the embedding host successfully.
+    ASSERT_INT_EQ(vm_execute(vm, bytecode), 0);
+    ASSERT_TRUE(vm->exit_requested);
+    ASSERT_INT_EQ(vm->exit_code, statuses[i]);
+    ASSERT_INT_EQ(vm->last_error_code, KRONOS_OK);
+    ASSERT_PTR_NULL(vm_get_global(vm, "unreachable"));
+    bytecode_free(bytecode);
+    vm_free(vm);
+    ASSERT_EQ(gc_get_object_count(), before);
+  }
+
+  // The host remains alive and can execute an independent VM after a halt.
   KronosVM *vm = vm_new();
   ASSERT_PTR_NOT_NULL(vm);
-  Bytecode *bytecode = compile_string(
-      "import os\n"
-      "call os.exit with 7\n"
-      "set unreachable to true\n");
+  Bytecode *bytecode = compile_string("set alive to true\n");
   ASSERT_PTR_NOT_NULL(bytecode);
   ASSERT_INT_EQ(vm_execute(vm, bytecode), 0);
-  ASSERT_TRUE(vm->exit_requested);
-  ASSERT_INT_EQ(vm->exit_code, 7);
-  ASSERT_PTR_NULL(vm_get_global(vm, "unreachable"));
+  ASSERT_FALSE(vm->exit_requested);
+  ASSERT_PTR_NOT_NULL(vm_get_global(vm, "alive"));
   bytecode_free(bytecode);
   vm_free(vm);
 }

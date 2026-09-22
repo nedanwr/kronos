@@ -944,6 +944,11 @@ int main(int argc, char **argv) {
         exit_code = 1;
       }
 
+      if (vm->exit_requested) {
+        exit_code = vm->exit_code;
+        break;
+      }
+
       // Check for signal after processing each -e argument
       if (g_signal_received) {
         fprintf(stderr, "\nInterrupted. Cleaning up...\n");

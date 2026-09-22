@@ -77,6 +77,9 @@ jobs:
       - name: Test rfind through the CLI with timeouts
         run: make test-rfind
 
+      - name: Test exit statuses and halt behavior through the CLI
+        run: make test-exit
+
       - name: Run passing integration tests
         run: |
           for test_file in tests/integration/pass/*.kr; do

@@ -696,6 +696,52 @@ TEST(lsp_method_chaining_completion_signature_hover_and_diagnostics) {
   free(hover);
 }
 
+TEST(lsp_exit_requests_and_edit_recovery) {
+  // Exit is a runtime request. Opening or editing it must not halt the LSP.
+  const char *sources[] = {
+      "import os\ncall os.exit with 7\nprint \"after\"\n",
+      "import os\ncall os.exit with 0\nprint \"after\"\n",
+      "import os\ncall os.exit\nprint \"after\"\n",
+      "import os\ncall os.exit with 255\nprint \"after\"\n",
+      "call exit with 7\nprint \"after\"\n",
+      "call exit\nprint \"after\"\n",
+  };
+  for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
+    if (i == 0) {
+      ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", sources[i]));
+    } else {
+      ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", sources[i]));
+    }
+    char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+    ASSERT_PTR_NOT_NULL(diag);
+    ASSERT_TRUE(lsp_is_valid_json(diag));
+    ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+    free(diag);
+
+    char *completion = lsp_completion(g_ctx, 1, 5);
+    ASSERT_PTR_NOT_NULL(completion);
+    ASSERT_TRUE(lsp_is_valid_json(completion));
+    ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"exit\""));
+    free(completion);
+  }
+
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
+      "import os\ncall os.exit with 0, 7\n"));
+  char *diag = lsp_read_diagnostics_with_message(
+      "Function 'exit' expects at most 1 argument", 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"severity\":1"));
+  free(diag);
+
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", sources[0]));
+  diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+}
+
 TEST(lsp_rfind_empty_search_and_edit_recovery) {
   const char *code =
       "import string\n"

@@ -1615,7 +1615,8 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
           strncpy(module_name, func_name, module_len);
           module_name[module_len] = '\0';
           if (strcmp(module_name, "math") == 0 ||
-              strcmp(module_name, "regex") == 0) {
+              strcmp(module_name, "regex") == 0 ||
+              strcmp(module_name, "os") == 0) {
             actual_func_name = dot + 1;
           } else if (is_module_imported(module_name)) {
             // File-based module - validate function exists
@@ -1722,7 +1723,22 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
 
       // Check built-in functions
       int expected_args = get_builtin_arg_count(actual_func_name);
-      if (expected_args > 0) {
+      if (strcmp(actual_func_name, "exit") == 0) {
+        // exit has one optional status argument, unlike fixed-arity builtins.
+        if (arg_count > 1) {
+          size_t line = 1, col = 0;
+          find_call_position(text, func_name, &line, &col);
+          SAFE_DIAGNOSTICS_WRITE(
+              diagnostics, capacity, pos, remaining, 320,
+              "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
+              "\"end\":{\"line\":%zu,\"character\":%zu}},"
+              "\"severity\":1,"
+              "\"message\":\"Function 'exit' expects at most 1 argument, but got %zu\"}",
+              *has_diagnostics ? "," : "", line - 1, col, line - 1,
+              col + strlen(func_name), arg_count);
+          *has_diagnostics = true;
+        }
+      } else if (expected_args > 0) {
         if ((size_t)expected_args != arg_count) {
           // Find position in source text
           size_t line = 1, col = 0;

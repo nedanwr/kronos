@@ -30,9 +30,10 @@ Import `os` for process and environment access.
 | --- | --- |
 | `args()` | List of script paths and process arguments |
 | `env(name)` | Environment value, or `null` when missing |
-| `exit(code)` | Stop execution and request an exit code from 0 to 255 |
+| `exit(code)` | Stop execution and request an integer exit code from 0 to 255; defaults to 0 |
 
 `exit` requests a clean interpreter halt and does not terminate embedding host processes directly.
+File execution, `-e`, and `--execute` return the requested process status. Statements after the call and subsequent script files or execution arguments are skipped, including when the requested status is 0. An explicit exit status takes precedence over errors from earlier files or execution arguments.
 
 ## JSON
 

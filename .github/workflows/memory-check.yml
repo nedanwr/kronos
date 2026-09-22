@@ -32,6 +32,9 @@ jobs:
             --errors-for-leak-kinds=all --track-origins=yes --error-exitcode=97 \
             ./tests/unit/kronos_unit_tests
 
+      - name: Check CLI exit cleanup with Valgrind
+        run: python3 tests/cli/test_exit.py --valgrind
+
       - name: Run tests with Valgrind
         run: |
           echo "=== Running Valgrind Memory Check ==="

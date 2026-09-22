@@ -190,6 +190,10 @@ test-json: $(TARGET)
 test-rfind: $(TARGET)
 	python3 tests/cli/test_rfind.py
 
+.PHONY: test-exit
+test-exit: $(TARGET)
+	python3 tests/cli/test_exit.py
+
 # LSP test sources
 TEST_LSP_SRC = tests/lsp/test_lsp_framework.c tests/lsp/test_lsp_features.c
 TEST_LSP_OBJ = $(TEST_LSP_SRC:.c=.o)
