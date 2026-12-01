@@ -1,0 +1,147 @@
+# Each core standard library function gives the same result when called
+# directly, through its module, and as a method on its first argument.
+import math
+import string
+import time
+import collections
+import os
+import json
+
+function check with label, direct, qualified, method:
+    if direct is not equal qualified:
+        raise RuntimeError f"{label}: direct and module calls differ"
+    if direct is not equal method:
+        raise RuntimeError f"{label}: direct and method calls differ"
+
+set half to 0.5
+let d to call sin with half
+let q to call math.sin with half
+let m to half.sin()
+call check with "sin", d, q, m
+let d to call cos with half
+let q to call math.cos with half
+let m to half.cos()
+call check with "cos", d, q, m
+let d to call tan with half
+let q to call math.tan with half
+let m to half.tan()
+call check with "tan", d, q, m
+let d to call asin with half
+let q to call math.asin with half
+let m to half.asin()
+call check with "asin", d, q, m
+let d to call acos with half
+let q to call math.acos with half
+let m to half.acos()
+call check with "acos", d, q, m
+let d to call atan with half
+let q to call math.atan with half
+let m to half.atan()
+call check with "atan", d, q, m
+let d to call log with half
+let q to call math.log with half
+let m to half.log()
+call check with "log", d, q, m
+let d to call log10 with half
+let q to call math.log10 with half
+let m to half.log10()
+call check with "log10", d, q, m
+let d to call exp with half
+let q to call math.exp with half
+let m to half.exp()
+call check with "exp", d, q, m
+let d to call cbrt with 27
+let q to call math.cbrt with 27
+let m to 27.cbrt()
+call check with "cbrt", d, q, m
+
+set text to "hello world"
+let d to call find with text, "o"
+let q to call string.find with text, "o"
+let m to text.find("o")
+call check with "find", d, q, m
+let d to call rfind with text, "o"
+let q to call string.rfind with text, "o"
+let m to text.rfind("o")
+call check with "rfind", d, q, m
+let d to call count with text, "o"
+let q to call string.count with text, "o"
+let m to text.count("o")
+call check with "count", d, q, m
+let d to call capitalize with text
+let q to call string.capitalize with text
+let m to text.capitalize()
+call check with "capitalize", d, q, m
+let d to call title with text
+let q to call string.title with text
+let m to text.title()
+call check with "title", d, q, m
+
+set day to "2026-01-02"
+let d to call parse_date with day, "%Y-%m-%d"
+let q to call time.parse_date with day, "%Y-%m-%d"
+let m to day.parse_date("%Y-%m-%d")
+call check with "parse_date", d, q, m
+set stamp to d
+let d to call format_date with stamp, "%Y"
+let q to call time.format_date with stamp, "%Y"
+let m to stamp.format_date("%Y")
+call check with "format_date", d, q, m
+let d to call sleep with 0
+let q to call time.sleep with 0
+let m to 0.sleep()
+call check with "sleep", d, q, m
+let d to call now
+let q to call time.now
+if d is less than stamp or q is less than stamp:
+    raise RuntimeError "now: timestamp is before 2026"
+
+set items to [1, 2, 3]
+let d to call zip with items, items
+let q to call collections.zip with items, items
+let m to items.zip(items)
+call check with "zip", d, q, m
+let d to call enumerate with items
+let q to call collections.enumerate with items
+let m to items.enumerate()
+call check with "enumerate", d, q, m
+let d to call any with items
+let q to call collections.any with items
+let m to items.any()
+call check with "any", d, q, m
+let d to call all with items
+let q to call collections.all with items
+let m to items.all()
+call check with "all", d, q, m
+let d to call sum with items
+let q to call collections.sum with items
+let m to items.sum()
+call check with "sum", d, q, m
+
+let d to call args
+let q to call os.args
+call check with "args", d, q, d
+set unset_name to "KRONOS_UNSET_VARIABLE"
+let d to call env with unset_name
+let q to call os.env with unset_name
+let m to unset_name.env()
+call check with "env", d, q, m
+
+set payload to "[1, 2, 3]"
+let d to call parse_json with payload
+let q to call json.parse_json with payload
+let m to payload.parse_json()
+call check with "parse_json", d, q, m
+let d to call to_json with items
+let q to call json.to_json with items
+let m to items.to_json()
+call check with "to_json", d, q, m
+
+# Later chain segments receive the previous result.
+let m to "  hello  ".trim().find("l").to_string()
+call check with "chain", "2", "2", m
+print "core stdlib call forms ok"
+
+# exit stops execution, so it runs last; status 0 keeps the test passing.
+set halted to 0.exit()
+raise RuntimeError "exit did not stop execution"

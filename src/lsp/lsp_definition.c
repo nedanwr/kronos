@@ -70,8 +70,8 @@ void handle_definition(const char *id, const char *body) {
     module_name[module_len] = '\0';
     const char *func_name = dot + 1;
 
-    // Check if it's a built-in module (math, regex)
-    if (strcmp(module_name, "math") == 0 || strcmp(module_name, "regex") == 0) {
+    // Built-in modules have no source files.
+    if (lsp_is_builtin_module(module_name)) {
       // Built-in modules don't have source files - return null
       free(module_name);
       free(word);

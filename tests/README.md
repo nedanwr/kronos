@@ -242,3 +242,9 @@ make test-date-native CC=gcc EXEEXT=.exe LDFLAGS="-lm -pthread"
 ```
 
 This target starts with `TZ=UTC0`; the calendar test also checks `EST5EDT` and restores the original timezone afterward. The Windows CI job runs this target. It validates the native compiler/VM and Windows CRT, not a full Windows CLI build.
+
+## Built-in editor metadata
+
+Editor features read built-in names, parameters, argument counts, module names, and receiver types from one table, `src/lsp/lsp_builtins.c`. `make test-unit` checks that table against the VM: every registered built-in must have metadata and every metadata entry must exist in the VM. For each built-in, the unit tests also call the runtime with argument counts from zero to two more than its parameter count. The runtime must reject exactly the counts the editor rejects.
+
+`make test-lsp` covers the core standard library functions in direct, module-qualified, and method calls. The tests check signature help, hover, argument-count and receiver-type diagnostics, inlay hints, receiver-aware and module completion, incomplete calls, later chain segments, and user functions that shadow built-ins. `make test-lsp-memory` runs the LSP under Valgrind across every integration and example file, including partial edits; the memory-check workflow runs it.

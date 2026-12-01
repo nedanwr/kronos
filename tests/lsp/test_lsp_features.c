@@ -679,7 +679,8 @@ TEST(lsp_method_chaining_completion_signature_hover_and_diagnostics) {
   ASSERT_PTR_NOT_NULL(completion);
   ASSERT_TRUE(lsp_is_valid_json(completion));
   ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"split\""));
-  ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"filter\""));
+  // `text` is a string, so list-only methods are not offered.
+  ASSERT_FALSE(lsp_response_contains(completion, "\"label\":\"filter\""));
   free(completion);
 
   char *signature = lsp_signature_help(g_ctx, 1, 27);
@@ -692,7 +693,7 @@ TEST(lsp_method_chaining_completion_signature_hover_and_diagnostics) {
   char *hover = lsp_hover(g_ctx, 1, 20);
   ASSERT_PTR_NOT_NULL(hover);
   ASSERT_TRUE(lsp_is_valid_json(hover));
-  ASSERT_TRUE(lsp_response_contains(hover, "**method** split(...)"));
+  ASSERT_TRUE(lsp_response_contains(hover, "**method** `split(delimiter)`"));
   free(hover);
 }
 
@@ -1308,6 +1309,635 @@ TEST(lsp_signature_help_for_user_function) {
   ASSERT_TRUE(lsp_response_contains(response, "\"label\":\"left\""));
   ASSERT_TRUE(lsp_response_contains(response, "\"label\":\"right\""));
   free(response);
+}
+
+/* ---- Core standard library editor support -------------------------------
+ * Each 0.6.0 function is exercised in its three call forms: direct
+ * (`call name with ...`), module-qualified (`call module.name with ...`), and
+ * method (`receiver.name(...)`, where the receiver is the first argument).
+ */
+typedef struct {
+  const char *name;
+  const char *module;
+  const char *signature;        /* direct-call label */
+  const char *method_signature; /* NULL when no receiver is accepted */
+  const char *args;             /* NULL for zero-argument calls */
+  const char *receiver;
+  const char *rest; /* method arguments after the receiver */
+} CoreStdlibCase;
+
+static const CoreStdlibCase CORE_STDLIB_CASES[] = {
+    {"sin", "math", "sin(number)", "sin()", "half", "half", ""},
+    {"cos", "math", "cos(number)", "cos()", "half", "half", ""},
+    {"tan", "math", "tan(number)", "tan()", "half", "half", ""},
+    {"asin", "math", "asin(number)", "asin()", "half", "half", ""},
+    {"acos", "math", "acos(number)", "acos()", "half", "half", ""},
+    {"atan", "math", "atan(number)", "atan()", "half", "half", ""},
+    {"log", "math", "log(number)", "log()", "half", "half", ""},
+    {"log10", "math", "log10(number)", "log10()", "half", "half", ""},
+    {"exp", "math", "exp(number)", "exp()", "half", "half", ""},
+    {"cbrt", "math", "cbrt(number)", "cbrt()", "half", "half", ""},
+    {"find", "string", "find(text, substring)", "find(substring)",
+     "text, \"l\"", "text", "\"l\""},
+    {"rfind", "string", "rfind(text, substring)", "rfind(substring)",
+     "text, \"l\"", "text", "\"l\""},
+    {"count", "string", "count(text, substring)", "count(substring)",
+     "text, \"l\"", "text", "\"l\""},
+    {"capitalize", "string", "capitalize(text)", "capitalize()", "text",
+     "text", ""},
+    {"title", "string", "title(text)", "title()", "text", "text", ""},
+    {"now", "time", "now()", NULL, NULL, NULL, NULL},
+    {"format_date", "time", "format_date(timestamp, format)",
+     "format_date(format)", "stamp, \"%Y\"", "stamp", "\"%Y\""},
+    {"parse_date", "time", "parse_date(text, format)", "parse_date(format)",
+     "day, \"%Y-%m-%d\"", "day", "\"%Y-%m-%d\""},
+    {"sleep", "time", "sleep(seconds)", "sleep()", "zero", "zero", ""},
+    {"zip", "collections", "zip(list1, list2, ...lists)",
+     "zip(list2, ...lists)", "items, items", "items", "items"},
+    {"enumerate", "collections", "enumerate(list)", "enumerate()", "items",
+     "items", ""},
+    {"any", "collections", "any(list)", "any()", "items", "items", ""},
+    {"all", "collections", "all(list)", "all()", "items", "items", ""},
+    {"sum", "collections", "sum(list)", "sum()", "items", "items", ""},
+    {"exit", "os", "exit([code])", "exit()", "zero", "zero", ""},
+    {"args", "os", "args()", NULL, NULL, NULL, NULL},
+    {"env", "os", "env(name)", "env()", "key", "key", ""},
+    {"parse_json", "json", "parse_json(text)", "parse_json()", "payload",
+     "payload", ""},
+    {"to_json", "json", "to_json(value)", "to_json()", "items", "items", ""},
+};
+#define CORE_STDLIB_COUNT (sizeof(CORE_STDLIB_CASES) / sizeof(CORE_STDLIB_CASES[0]))
+
+static const char *const CORE_STDLIB_PREAMBLE[] = {
+    "set half to 0.5",       "set text to \"hello world\"", "set stamp to 0",
+    "set day to \"2026-01-02\"", "set zero to 0",           "set items to [1, 2, 3]",
+    "set key to \"HOME\"",   "set payload to \"[1, 2]\"",
+};
+#define CORE_STDLIB_PREAMBLE_LINES \
+  (sizeof(CORE_STDLIB_PREAMBLE) / sizeof(CORE_STDLIB_PREAMBLE[0]))
+
+/* Line `form` (0 direct, 1 qualified, 2 method) for case `i`. */
+static size_t core_stdlib_line(size_t i, size_t form, char *out, size_t size) {
+  const CoreStdlibCase *c = &CORE_STDLIB_CASES[i];
+  int n;
+  if (form == 2 && c->method_signature) {
+    n = snprintf(out, size, "set m%zu to %s.%s(%s)", i, c->receiver, c->name,
+                 c->rest);
+  } else {
+    const char *prefix = form == 1 ? c->module : NULL;
+    n = snprintf(out, size, "set %c%zu to call %s%s%s%s%s",
+                 form == 0 ? 'd' : (form == 1 ? 'q' : 'm'), i,
+                 prefix ? prefix : "", prefix ? "." : "", c->name,
+                 c->args ? " with " : "", c->args ? c->args : "");
+  }
+  return n > 0 ? (size_t)n : 0;
+}
+
+static char *core_stdlib_document(void) {
+  size_t capacity = 16384;
+  char *doc = malloc(capacity);
+  if (!doc) {
+    return NULL;
+  }
+  size_t len = 0;
+  for (size_t i = 0; i < CORE_STDLIB_PREAMBLE_LINES; i++) {
+    len += (size_t)snprintf(doc + len, capacity - len, "%s\n",
+                            CORE_STDLIB_PREAMBLE[i]);
+  }
+  for (size_t i = 0; i < CORE_STDLIB_COUNT; i++) {
+    for (size_t form = 0; form < 3; form++) {
+      char line[256];
+      core_stdlib_line(i, form, line, sizeof(line));
+      len += (size_t)snprintf(doc + len, capacity - len, "%s\n", line);
+    }
+  }
+  return doc;
+}
+
+static int core_stdlib_line_number(size_t i, size_t form) {
+  return (int)(CORE_STDLIB_PREAMBLE_LINES + i * 3 + form);
+}
+
+static bool response_has_label(const char *response, const char *label) {
+  char pattern[128];
+  snprintf(pattern, sizeof(pattern), "\"label\":\"%s\"", label);
+  return lsp_response_contains(response, pattern);
+}
+
+TEST(lsp_core_stdlib_all_call_forms_have_no_false_diagnostics) {
+  char *doc = core_stdlib_document();
+  ASSERT_PTR_NOT_NULL(doc);
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", doc));
+  free(doc);
+  char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+}
+
+TEST(lsp_core_stdlib_signature_help_all_call_forms) {
+  char *doc = core_stdlib_document();
+  ASSERT_PTR_NOT_NULL(doc);
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", doc));
+  free(doc);
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+
+  for (size_t i = 0; i < CORE_STDLIB_COUNT; i++) {
+    const CoreStdlibCase *c = &CORE_STDLIB_CASES[i];
+    for (size_t form = 0; form < 3; form++) {
+      char line[256];
+      size_t len = core_stdlib_line(i, form, line, sizeof(line));
+      char expected[160];
+      size_t cursor = len; // End of line: inside the argument list.
+      if (form == 2 && c->method_signature) {
+        cursor = (size_t)(strchr(line, '(') - line) + 1;
+        snprintf(expected, sizeof(expected), "\"label\":\"%s\"",
+                 c->method_signature);
+      } else if (form == 1) {
+        snprintf(expected, sizeof(expected), "\"label\":\"%s.%s\"", c->module,
+                 c->signature);
+      } else {
+        snprintf(expected, sizeof(expected), "\"label\":\"%s\"", c->signature);
+      }
+      if (!c->args && form != 2) {
+        cursor = len; // `call now`: cursor after the name.
+      }
+
+      char *response = lsp_signature_help(
+          g_ctx, core_stdlib_line_number(i, form), (int)cursor);
+      ASSERT_PTR_NOT_NULL(response);
+      ASSERT_TRUE(lsp_is_valid_json(response));
+      char message[512];
+      snprintf(message, sizeof(message), "%s form %zu: expected %s in %s",
+               c->name, form, expected, response);
+      ASSERT_MSG(lsp_response_contains(response, expected), message);
+      free(response);
+    }
+  }
+}
+
+TEST(lsp_core_stdlib_hover_all_call_forms) {
+  char *doc = core_stdlib_document();
+  ASSERT_PTR_NOT_NULL(doc);
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", doc));
+  free(doc);
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+
+  for (size_t i = 0; i < CORE_STDLIB_COUNT; i++) {
+    const CoreStdlibCase *c = &CORE_STDLIB_CASES[i];
+    for (size_t form = 0; form < 3; form++) {
+      char line[256];
+      core_stdlib_line(i, form, line, sizeof(line));
+      char needle[64];
+      bool dotted = form == 1 || (form == 2 && c->method_signature);
+      snprintf(needle, sizeof(needle), "%s%s", dotted ? "." : " ", c->name);
+      const char *at = strstr(line, needle);
+      ASSERT_PTR_NOT_NULL(at);
+      int column = (int)(at - line) + 2; // Inside the function name.
+
+      char expected[192];
+      if (form == 2 && c->method_signature) {
+        snprintf(expected, sizeof(expected), "**method** `%s`",
+                 c->method_signature);
+      } else if (form == 1) {
+        snprintf(expected, sizeof(expected), "**function** `%s.%s`",
+                 c->module, c->signature);
+      } else {
+        snprintf(expected, sizeof(expected), "**function** `%s`",
+                 c->signature);
+      }
+      char module_line[64];
+      snprintf(module_line, sizeof(module_line), "**Module:** `%s`",
+               c->module);
+
+      char *response =
+          lsp_hover(g_ctx, core_stdlib_line_number(i, form), column);
+      ASSERT_PTR_NOT_NULL(response);
+      ASSERT_TRUE(lsp_is_valid_json(response));
+      char message[768];
+      snprintf(message, sizeof(message), "%s form %zu: expected %s in %s",
+               c->name, form, expected, response);
+      ASSERT_MSG(lsp_response_contains(response, expected), message);
+      ASSERT_MSG(lsp_response_contains(response, module_line), message);
+      free(response);
+    }
+  }
+}
+
+TEST(lsp_core_stdlib_arity_and_receiver_diagnostics) {
+  const char *code =
+      "set n to 5\n"
+      "set a to call math.sin with 1, 2\n"
+      "set b to \"abc\".find()\n"
+      "set c to call now with 1\n"
+      "set d to [1].zip()\n"
+      "call exit with 1, 2\n"
+      "set e to call to_json\n"
+      "set f to n.args()\n"
+      "set g to n.find(\"a\")\n"
+      "set h to \"a\".sum()\n"
+      "set i to [1].cbrt()\n"
+      "set j to \"a b\".split(\" \").title()\n"
+      "set k to \"abc\".count(\"a\").capitalize()\n"
+      "set l to call json.parse_json with \"[]\", 1\n"
+      "set m to call time.format_date with 0\n"
+      "set o to [call sleep with 1, 2]\n"
+      "call enumerate with call zip with [1]\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  char *diag = lsp_read_diagnostics_with_message("expects", 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  const char *expected[] = {
+      "Function 'sin' expects 1 argument, but got 2",
+      "Method 'find' expects 1 argument, but got 0",
+      "Function 'now' expects 0 arguments, but got 1",
+      "Method 'zip' expects at least 1 argument, but got 0",
+      "Function 'exit' expects at most 1 argument, but got 2",
+      "Function 'to_json' expects 1 argument, but got 0",
+      "Method 'args' cannot be called on a value; it takes no arguments",
+      "Function 'find' requires a string argument, but the receiver is number",
+      "Function 'sum' requires a list argument, but the receiver is string",
+      "Function 'cbrt' requires a number argument, but the receiver is list",
+      "Function 'title' requires a string argument, but the receiver is list",
+      ("Function 'capitalize' requires a string argument, but the receiver "
+       "is number"),
+      "Function 'parse_json' expects 1 argument, but got 2",
+      "Function 'format_date' expects 2 arguments, but got 1",
+      "Function 'sleep' expects 1 argument, but got 2",
+      "Function 'zip' expects at least 2 arguments, but got 1",
+  };
+  for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+    char message[256];
+    snprintf(message, sizeof(message), "missing diagnostic: %s", expected[i]);
+    ASSERT_MSG(lsp_response_contains(diag, expected[i]), message);
+  }
+  // Ranges cover the call name: `.find` on line 2 and `call math.sin`.
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "{\"start\":{\"line\":2,\"character\":14},"
+            "\"end\":{\"line\":2,\"character\":19}}"));
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "{\"start\":{\"line\":1,\"character\":9},"
+            "\"end\":{\"line\":1,\"character\":22}}"));
+  free(diag);
+}
+
+TEST(lsp_core_stdlib_diagnostics_respect_runtime_dispatch) {
+  const char *code =
+      // A user function shadows the built-in for direct and method calls.
+      "function count with a, b, c:\n"
+      "    return a\n"
+      "set a to call count with 1, 2, 3\n"
+      "set b to \"x\".count(2, 3)\n"
+      // Module prefixes always reach the built-in.
+      "set c to call string.count with \"aa\", \"a\"\n"
+      // Mutable variables may change type; receivers are not guessed.
+      "let v to 5\n"
+      "let v to \"abc\"\n"
+      "set d to v.find(\"b\")\n"
+      // Parameters can receive any value.
+      "set n to 1\n"
+      "function first_index with n:\n"
+      "    return n.find(\"a\")\n"
+      // Lambda parameters are unknown; arity is still checked.
+      "set f to function with n: return n.title()\n"
+      // Number literals are valid receivers.
+      "set g to 4.sqrt()\n"
+      "call sleep with 0\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  // Unused-symbol warnings may appear; no call may be reported.
+  ASSERT_FALSE(lsp_response_contains(diag, "expects"));
+  ASSERT_FALSE(lsp_response_contains(diag, "requires"));
+  ASSERT_FALSE(lsp_response_contains(diag, "Undefined function"));
+  ASSERT_FALSE(lsp_response_contains(diag, "not found"));
+  free(diag);
+
+  // The module prefix bypasses the user function, so its arity applies.
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
+      "function count with a, b, c:\n"
+      "    return a\n"
+      "set c to call string.count with 1, 2, 3\n"
+      "set f to function with n: return n.title(1)\n"));
+  diag = lsp_read_diagnostics_with_message("expects", 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "Function 'count' expects 2 arguments, but got 3"));
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "Method 'title' expects 0 arguments, but got 1"));
+  free(diag);
+}
+
+TEST(lsp_core_stdlib_receiver_aware_completion) {
+  const char *code =
+      "set text to \"hello\"\n"
+      "set items to [1, 2]\n"
+      "set n to 2\n"
+      "function shout with value:\n"
+      "    return value\n"
+      "set a to text.\n"
+      "set b to items.\n"
+      "set c to n.\n"
+      "set d to text.split(\" \").\n"
+      "set e to text.find(\"l\").\n"
+      "set f to 4.\n"
+      "function g with p:\n"
+      "    return p.\n";
+  // The trailing dots do not parse; completion still uses the last good
+  // document state.
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr",
+                           "set text to \"hello\"\n"
+                           "set items to [1, 2]\n"
+                           "set n to 2\n"
+                           "function shout with value:\n"
+                           "    return value\n"));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", code));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+
+  static const struct {
+    int line;
+    int character;
+    const char *present[8];
+    const char *absent[8];
+  } cases[] = {
+      {5, 14, {"find", "rfind", "count", "capitalize", "title", "parse_date",
+               "parse_json", "shout"},
+       {"sum", "zip", "sin", "now", "args", "format_date", "set", "items"}},
+      {6, 15, {"zip", "enumerate", "any", "all", "sum", "to_json", "filter"},
+       {"find", "sin", "now", "title"}},
+      {7, 11, {"sin", "cbrt", "log10", "format_date", "sleep", "exit"},
+       {"find", "sum", "args", "now"}},
+      {8, 25, {"sum", "enumerate", "zip"}, {"title", "sin"}},
+      {9, 24, {"exp", "atan", "format_date"}, {"count", "any"}},
+      {10, 11, {"sqrt", "tan"}, {"title", "enumerate"}},
+      {12, 13, {"find", "sum", "sin", "to_json", "shout"},
+       {"now", "args", "rand", "while"}},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    char *completion =
+        lsp_completion(g_ctx, cases[i].line, cases[i].character);
+    ASSERT_PTR_NOT_NULL(completion);
+    ASSERT_TRUE(lsp_is_valid_json(completion));
+    for (size_t j = 0; j < 8 && cases[i].present[j]; j++) {
+      char message[256];
+      snprintf(message, sizeof(message), "line %d: expected %s",
+               cases[i].line, cases[i].present[j]);
+      ASSERT_MSG(response_has_label(completion, cases[i].present[j]),
+                 message);
+    }
+    for (size_t j = 0; j < 8 && cases[i].absent[j]; j++) {
+      char message[256];
+      snprintf(message, sizeof(message), "line %d: unexpected %s",
+               cases[i].line, cases[i].absent[j]);
+      ASSERT_MSG(!response_has_label(completion, cases[i].absent[j]),
+                 message);
+    }
+    free(completion);
+  }
+}
+
+TEST(lsp_core_stdlib_module_completion) {
+  const char *code =
+      "import utils from \"tests/integration/pass/test_utils_module.kr\"\n"
+      "set time to \"2026\"\n"
+      "set a to call math.\n"
+      "set b to call string.\n"
+      "set c to call collections.\n"
+      "set d to call os.\n"
+      "set e to call json.\n"
+      "set f to call regex.\n"
+      "set g to call utils.\n"
+      "set h to time.\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr",
+      "import utils from \"tests/integration/pass/test_utils_module.kr\"\n"
+      "set time to \"2026\"\n"));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", code));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+
+  static const struct {
+    int line;
+    int character;
+    const char *present[10];
+    const char *absent[4];
+  } cases[] = {
+      {2, 19, {"sin", "cos", "tan", "asin", "acos", "atan", "log", "log10",
+               "exp", "cbrt"},
+       {"find", "now", "set"}},
+      {3, 21, {"find", "rfind", "count", "capitalize", "title"},
+       {"sin", "zip"}},
+      {4, 26, {"zip", "enumerate", "any", "all", "sum"}, {"find", "now"}},
+      {5, 17, {"exit", "args", "env"}, {"sum"}},
+      {6, 19, {"parse_json", "to_json"}, {"env"}},
+      {7, 20, {"match", "search", "findall"}, {"find"}},
+      {8, 20, {"add"}, {"sin", "find"}},
+      // A variable named like a module is a method receiver.
+      {9, 14, {"find", "parse_date"}, {"now", "sleep"}},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    char *completion =
+        lsp_completion(g_ctx, cases[i].line, cases[i].character);
+    ASSERT_PTR_NOT_NULL(completion);
+    ASSERT_TRUE(lsp_is_valid_json(completion));
+    for (size_t j = 0; j < 10 && cases[i].present[j]; j++) {
+      char message[256];
+      snprintf(message, sizeof(message), "line %d: expected %s",
+               cases[i].line, cases[i].present[j]);
+      ASSERT_MSG(response_has_label(completion, cases[i].present[j]),
+                 message);
+    }
+    for (size_t j = 0; j < 4 && cases[i].absent[j]; j++) {
+      char message[256];
+      snprintf(message, sizeof(message), "line %d: unexpected %s",
+               cases[i].line, cases[i].absent[j]);
+      ASSERT_MSG(!response_has_label(completion, cases[i].absent[j]),
+                 message);
+    }
+    free(completion);
+  }
+
+  // `call time.` resolves to the module only where no variable shadows it.
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
+                             "set a to 1\nset b to call time.\n"));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+  char *completion = lsp_completion(g_ctx, 1, 19);
+  ASSERT_PTR_NOT_NULL(completion);
+  ASSERT_TRUE(response_has_label(completion, "now"));
+  ASSERT_TRUE(response_has_label(completion, "sleep"));
+  ASSERT_FALSE(response_has_label(completion, "find"));
+  free(completion);
+}
+
+TEST(lsp_core_stdlib_signature_help_in_chains_and_incomplete_calls) {
+  const char *code =
+      "set text to \" a,b \"\n"
+      "set a to text.trim().split(\n"
+      "set b to text.replace(\"a\", \n"
+      "set c to call math.cos with call math.sin with \n"
+      "set d to call zip with [1], [2], [3], \n"
+      "set e to call format_date with 0, \"%Y\", \n"
+      "set f to call parse_date with text.find(\n"
+      "set g to text.count(\"a\").exit(\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+
+  static const struct {
+    int line;
+    int character;
+    const char *label;
+    const char *active;
+  } cases[] = {
+      // Later chain segments describe the innermost open call.
+      {1, 27, "split(delimiter)", "\"activeParameter\":0"},
+      {2, 27, "replace(old, new)", "\"activeParameter\":1"},
+      // Nested traditional calls pick the innermost call.
+      {3, 47, "math.sin(number)", "\"activeParameter\":0"},
+      // Variadic parameters stay active for extra arguments.
+      {4, 38, "zip(list1, list2, ...lists)", "\"activeParameter\":2"},
+      // Excess arguments to fixed-arity functions highlight nothing.
+      {5, 40, "format_date(timestamp, format)", "\"activeParameter\":2"},
+      // A method call inside a traditional call wins over the outer call.
+      {6, 40, "find(substring)", "\"activeParameter\":0"},
+      // Optional parameters are shown in brackets; the receiver fills them.
+      {7, 30, "exit()", "\"activeParameter\":0"},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    char *response = lsp_signature_help(g_ctx, cases[i].line,
+                                        cases[i].character);
+    ASSERT_PTR_NOT_NULL(response);
+    ASSERT_TRUE(lsp_is_valid_json(response));
+    char message[512];
+    snprintf(message, sizeof(message), "line %d: expected %s / %s in %s",
+             cases[i].line, cases[i].label, cases[i].active, response);
+    ASSERT_MSG(lsp_response_contains(response, cases[i].label), message);
+    ASSERT_MSG(lsp_response_contains(response, cases[i].active), message);
+    free(response);
+  }
+
+  // Zero-argument built-ins cannot be methods, so there is no signature.
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
+                             "set n to 1\nset a to n.now(\n"));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+  char *response = lsp_signature_help(g_ctx, 1, 15);
+  ASSERT_PTR_NOT_NULL(response);
+  ASSERT_TRUE(lsp_response_contains(response, "\"result\":null"));
+  free(response);
+}
+
+TEST(lsp_core_stdlib_hover_modules_receivers_and_shadowing) {
+  const char *code =
+      "import json\n"
+      "function title with value:\n"
+      "    return value\n"
+      "set a to \"x\".title()\n"
+      "set b to call string.title with \"x\"\n"
+      "set c to \"x\".trim().rfind(\"x\")\n"
+      "set f to function with x: return x\n"
+      "set d to call f with 1\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+
+  // Built-in module names list their functions.
+  char *hover = lsp_hover(g_ctx, 0, 9);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**module** `json`"));
+  ASSERT_TRUE(lsp_response_contains(hover, "`parse_json(text)`"));
+  ASSERT_TRUE(lsp_response_contains(hover, "`to_json(value)`"));
+  free(hover);
+
+  // The module segment of a qualified call describes the module.
+  hover = lsp_hover(g_ctx, 4, 16);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**module** `string`"));
+  free(hover);
+
+  // A user function shadows the unqualified built-in, not the qualified one.
+  hover = lsp_hover(g_ctx, 3, 14);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**function** `title`"));
+  free(hover);
+  hover = lsp_hover(g_ctx, 4, 23);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**function** `string.title(text)`"));
+  free(hover);
+
+  // Hover in a later chain segment, including return type and receiver.
+  hover = lsp_hover(g_ctx, 5, 22);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**method** `rfind(substring)`"));
+  ASSERT_TRUE(lsp_response_contains(hover, "`number`"));
+  ASSERT_TRUE(lsp_response_contains(hover, "passed as `text` (a string)"));
+  free(hover);
+
+  // Callable variables keep their variable hover after `call`.
+  hover = lsp_hover(g_ctx, 7, 14);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**variable** `f`"));
+  free(hover);
+}
+
+TEST(lsp_core_stdlib_inlay_hints_and_file_module_calls) {
+  const char *code =
+      "import utils from \"tests/integration/pass/test_utils_module.kr\"\n"
+      "call time.format_date with 0, \"%Y\"\n"
+      "call utils.add with 1, 2\n"
+      "call utils.add with 1, 2, 3\n"
+      "call utils.missing with 1\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  char *diag = lsp_read_diagnostics_with_message("utils", 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "Function 'utils.add' accepts at most 2 arguments, but got 3"));
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "{\"start\":{\"line\":3,\"character\":0},"
+            "\"end\":{\"line\":3,\"character\":14}}"));
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "Function 'missing' not found in module 'utils'"));
+  // The valid call on line 2 is not reported.
+  ASSERT_FALSE(lsp_response_contains(diag, "\"line\":2,"));
+  free(diag);
+
+  char *hints = lsp_inlay_hints(g_ctx, 1, 2);
+  ASSERT_PTR_NOT_NULL(hints);
+  ASSERT_TRUE(lsp_is_valid_json(hints));
+  ASSERT_TRUE(lsp_response_contains(hints, "\"label\":\"timestamp:\""));
+  ASSERT_TRUE(lsp_response_contains(hints, "\"label\":\"format:\""));
+  ASSERT_TRUE(lsp_response_contains(hints, "\"label\":\"a:\""));
+  ASSERT_TRUE(lsp_response_contains(hints, "\"label\":\"b:\""));
+  free(hints);
+
+  char *signature = lsp_signature_help(g_ctx, 2, 20);
+  ASSERT_PTR_NOT_NULL(signature);
+  ASSERT_TRUE(lsp_response_contains(signature, "utils.add(a, b)"));
+  free(signature);
+}
+
+TEST(lsp_empty_documents_keep_last_state_for_completion) {
+  // Empty and comment-only documents produce no statements. The server must
+  // release them and keep serving requests from the last parsed state.
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", "set text to \"a\"\n"));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+  const char *edits[] = {"", "# only a comment\n", "\n\n"};
+  for (size_t i = 0; i < sizeof(edits) / sizeof(edits[0]); i++) {
+    ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", edits[i]));
+    free(lsp_read_diagnostics_with_message(NULL, 6));
+    char *completion = lsp_completion(g_ctx, 0, 0);
+    ASSERT_PTR_NOT_NULL(completion);
+    ASSERT_TRUE(lsp_is_valid_json(completion));
+    ASSERT_TRUE(response_has_label(completion, "find"));
+    free(completion);
+  }
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
+                             "set text to \"a\"\nset n to text.\n"));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
+  char *completion = lsp_completion(g_ctx, 1, 14);
+  ASSERT_PTR_NOT_NULL(completion);
+  ASSERT_TRUE(response_has_label(completion, "title"));
+  ASSERT_FALSE(response_has_label(completion, "sum"));
+  free(completion);
 }
 
 TEST(lsp_semantic_tokens_include_keywords_and_brackets) {

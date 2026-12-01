@@ -4,6 +4,7 @@
  */
 
 #include "lsp.h"
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,31 +15,6 @@ extern DocumentState *g_doc;
 #define LSP_HOVER_INITIAL_CAPACITY 256
 #define LSP_HOVER_MAX_MARKDOWN_SIZE (64 * 1024)
 #define LSP_HOVER_MAX_JSON_SIZE (128 * 1024)
-
-static const char *method_description(const char *name) {
-  static const struct {
-    const char *name;
-    const char *description;
-  } methods[] = {
-      {"uppercase", "Convert the receiver string to uppercase."},
-      {"lowercase", "Convert the receiver string to lowercase."},
-      {"trim", "Remove leading and trailing whitespace from the receiver."},
-      {"split", "Split the receiver string using a delimiter."},
-      {"capitalize", "Uppercase the first character of the receiver string."},
-      {"title", "Capitalize each word in the receiver string."},
-      {"filter", "Keep receiver-list items accepted by a callback."},
-      {"map", "Transform each receiver-list item with a callback."},
-      {"reverse", "Reverse the receiver list."},
-      {"sort", "Sort the receiver list."},
-      {"len", "Return the length of the receiver."},
-  };
-  for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
-    if (strcmp(methods[i].name, name) == 0) {
-      return methods[i].description;
-    }
-  }
-  return NULL;
-}
 
 static bool hover_appendf(char **buffer, size_t *length, size_t *capacity,
                           size_t max_length, const char *fmt, ...) {
@@ -153,6 +129,246 @@ static bool send_markdown_hover_response(const char *id,
   return true;
 }
 
+static Symbol *find_function_named(const char *name) {
+  if (!g_doc || !name) {
+    return NULL;
+  }
+  for (Symbol *sym = g_doc->symbols; sym; sym = sym->next) {
+    if (sym->type == SYMBOL_FUNCTION && sym->name &&
+        strcmp(sym->name, name) == 0) {
+      return sym;
+    }
+  }
+  return NULL;
+}
+
+static bool hover_append_params(char **text, size_t *len, size_t *capacity,
+                                const Symbol *fn, const char *optional_label) {
+  if (fn->param_count == 0 || !fn->param_names) {
+    return hover_appendf(text, len, capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                         "No parameters\n");
+  }
+  bool ok = hover_appendf(text, len, capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                          "**Parameters:**\n");
+  for (size_t i = 0; ok && i < fn->param_count; i++) {
+    const char *name = fn->param_names[i] ? fn->param_names[i] : "?";
+    if (fn->has_variadic && i == fn->param_count - 1) {
+      ok = hover_appendf(text, len, capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                         "- `...%s` (variadic)\n", name);
+    } else if (i >= fn->required_param_count) {
+      ok = hover_appendf(text, len, capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                         "- `%s` (%s)\n", name, optional_label);
+    } else {
+      ok = hover_appendf(text, len, capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                         "- `%s` (required)\n", name);
+    }
+  }
+  return ok;
+}
+
+static void send_symbol_hover(const char *id, Symbol *sym);
+
+/* Hover for `module.function` exported from an imported file module. */
+static bool send_file_module_function_hover(const char *id,
+                                            const char *module_name,
+                                            const char *func_name) {
+  if (!g_doc) {
+    return false;
+  }
+  for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
+    if (!mod->name || strcmp(mod->name, module_name) != 0) {
+      continue;
+    }
+    if (!mod->exports && mod->file_path) {
+      mod->exports = load_module_exports(mod->file_path);
+    }
+    for (Symbol *fn = mod->exports; fn; fn = fn->next) {
+      if (fn->type != SYMBOL_FUNCTION || !fn->name ||
+          strcmp(fn->name, func_name) != 0) {
+        continue;
+      }
+      char *text = NULL;
+      size_t len = 0;
+      size_t capacity = 0;
+      bool ok = hover_appendf(&text, &len, &capacity,
+                              LSP_HOVER_MAX_MARKDOWN_SIZE,
+                              "**function** `%s.%s`\n\n**Module:** `%s`\n\n",
+                              module_name, func_name, module_name);
+      ok = ok && hover_append_params(&text, &len, &capacity, fn, "optional");
+      bool sent = ok && send_markdown_hover_response(id, text ? text : "");
+      free(text);
+      return sent;
+    }
+    return false;
+  }
+  return false;
+}
+
+/* Hover for a built-in called directly, through a module, or as a method. */
+static bool send_builtin_hover(const char *id, const LspBuiltin *builtin,
+                               const char *display_name, bool method) {
+  char signature[256];
+  if (!lsp_builtin_format_signature(builtin, display_name, method, signature,
+                                    sizeof(signature))) {
+    return false;
+  }
+
+  char *text = NULL;
+  size_t len = 0;
+  size_t capacity = 0;
+  bool ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                          "**%s** `%s`", method ? "method" : "function",
+                          signature);
+  if (ok && builtin->returns != TYPE_UNKNOWN) {
+    ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                       " → `%s`", lsp_expr_type_name(builtin->returns));
+  }
+  ok = ok && hover_appendf(&text, &len, &capacity,
+                           LSP_HOVER_MAX_MARKDOWN_SIZE, "\n\n%s.\n\n",
+                           builtin->summary);
+
+  if (ok && method) {
+    char receiver[64];
+    lsp_builtin_describe_types(builtin->receiver_types, receiver,
+                               sizeof(receiver));
+    ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                       "The expression before the dot is passed as `%s` "
+                       "(%s).\n\n",
+                       builtin->params[0], receiver);
+  }
+
+  if (ok) {
+    size_t min_args = lsp_builtin_min_args(builtin);
+    size_t max_args = lsp_builtin_max_args(builtin);
+    if (method) {
+      min_args = min_args > 0 ? min_args - 1 : 0;
+      max_args = max_args == SIZE_MAX ? SIZE_MAX : max_args - 1;
+    }
+    // Method counts exclude the receiver.
+    if (max_args == SIZE_MAX) {
+      ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                         "*Accepts %zu or more argument%s*", min_args,
+                         min_args == 1 ? "" : "s");
+    } else if (min_args == max_args) {
+      ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                         "*Accepts %zu argument%s*", min_args,
+                         min_args == 1 ? "" : "s");
+    } else {
+      ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                         "*Accepts %zu to %zu arguments*", min_args, max_args);
+    }
+  }
+
+  if (ok && builtin->module) {
+    ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                       "\n\n**Module:** `%s` (`call %s.%s`)", builtin->module,
+                       builtin->module, builtin->name);
+  }
+
+  bool sent = ok && send_markdown_hover_response(id, text ? text : "");
+  free(text);
+  return sent;
+}
+
+/* Hover for a built-in module name, listing its functions. */
+static bool send_builtin_module_hover(const char *id, const char *module) {
+  const char *description = lsp_builtin_module_description(module);
+  if (!description) {
+    return false;
+  }
+  char *text = NULL;
+  size_t len = 0;
+  size_t capacity = 0;
+  bool ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                          "**module** `%s`\n\n%s:\n\n", module, description);
+  const char *example = NULL;
+  for (size_t i = 0; ok && i < lsp_builtin_count(); i++) {
+    const LspBuiltin *builtin = lsp_builtin_at(i);
+    if (!builtin->module || strcmp(builtin->module, module) != 0) {
+      continue;
+    }
+    char signature[256];
+    if (!lsp_builtin_format_signature(builtin, NULL, false, signature,
+                                      sizeof(signature))) {
+      ok = false;
+      break;
+    }
+    ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                       "- `%s` - %s\n", signature, builtin->summary);
+    if (!example) {
+      example = builtin->name;
+    }
+  }
+  if (ok && example) {
+    ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                       "\n**Usage:** `import %s` then `call %s.%s`", module,
+                       module, example);
+  }
+  bool sent = ok && send_markdown_hover_response(id, text ? text : "");
+  free(text);
+  return sent;
+}
+
+/*
+ * Copy the identifier (including dotted segments) under the cursor, ending at
+ * the segment that contains the cursor. Reports whether the word directly
+ * follows the `call` keyword.
+ */
+static char *hover_word_at(const char *source, size_t line, size_t character,
+                           bool *after_call) {
+  *after_call = false;
+  const char *line_start = source;
+  for (size_t current = 0; current < line; current++) {
+    line_start = strchr(line_start, '\n');
+    if (!line_start) {
+      return NULL;
+    }
+    line_start++;
+  }
+
+  const char *cursor = line_start;
+  for (size_t col = 0; col < character && *cursor && *cursor != '\n'; col++) {
+    cursor++;
+  }
+
+#define WORD_CHAR(c) (isalnum((unsigned char)(c)) || (c) == '_' || (c) == '.')
+  const char *start = cursor;
+  while (start > line_start && WORD_CHAR(start[-1])) {
+    start--;
+  }
+  const char *end = cursor;
+  while (*end && *end != '\n' && WORD_CHAR(*end)) {
+    if (*end == '.' && end >= cursor && end > start) {
+      break; // Stop at the end of the segment under the cursor.
+    }
+    end++;
+  }
+#undef WORD_CHAR
+  if (end <= start) {
+    return NULL;
+  }
+
+  const char *before = start;
+  while (before > line_start && (before[-1] == ' ' || before[-1] == '\t')) {
+    before--;
+  }
+  if (before - line_start >= 4 && strncmp(before - 4, "call", 4) == 0 &&
+      before != start &&
+      (before - 4 == line_start ||
+       !(isalnum((unsigned char)before[-5]) || before[-5] == '_'))) {
+    *after_call = true;
+  }
+
+  size_t len = (size_t)(end - start);
+  char *word = malloc(len + 1);
+  if (!word) {
+    return NULL;
+  }
+  memcpy(word, start, len);
+  word[len] = '\0';
+  return word;
+}
+
 void handle_hover(const char *id, const char *body) {
   if (!g_doc || !g_doc->text) {
     send_response(id, "null");
@@ -162,181 +378,53 @@ void handle_hover(const char *id, const char *body) {
   char *line_str = json_get_nested_value(body, "params.position.line");
   char *character_str =
       json_get_nested_value(body, "params.position.character");
-
-  if (!line_str || !character_str) {
-    send_response(id, "null");
-    free(line_str);
-    free(character_str);
-    return;
-  }
-
-  size_t line, character;
-  if (!safe_strtoul(line_str, &line) || !safe_strtoul(character_str, &character)) {
-    free(line_str);
-    free(character_str);
-    send_response(id, "null");
-    return;
-  }
+  size_t line = 0;
+  size_t character = 0;
+  bool parsed = line_str && character_str && safe_strtoul(line_str, &line) &&
+                safe_strtoul(character_str, &character);
   free(line_str);
   free(character_str);
+  if (!parsed) {
+    send_response(id, "null");
+    return;
+  }
 
-  // Find word at position
-  char *word = get_word_at_position(g_doc->text, line, character);
+  bool after_call = false;
+  char *word = hover_word_at(g_doc->text, line, character, &after_call);
   if (!word) {
     send_response(id, "null");
     return;
   }
 
-  // Handle module.function syntax
-  char *dot = strchr(word, '.');
-  if (dot) {
-    // Extract module name and function name
-    size_t module_len = (size_t)(dot - word);
-    char *module_name = malloc(module_len + 1);
-    if (module_name) {
-      strncpy(module_name, word, module_len);
-      module_name[module_len] = '\0';
-      const char *func_name = dot + 1;
-
-      // Check if it's a built-in module function
-      if (strcmp(module_name, "math") == 0 ||
-          strcmp(module_name, "regex") == 0) {
-        // For built-in modules, show function info
-        free(module_name);
+  bool sent = false;
+  char *first_dot = strchr(word, '.');
+  if (first_dot) {
+    char *last_dot = strrchr(word, '.');
+    const char *func_name = last_dot + 1;
+    if (*func_name == '\0') {
+      // Cursor on a trailing dot: nothing to describe.
+    } else if (after_call && first_dot == last_dot && first_dot != word) {
+      // Qualified call: `call module.function with ...`.
+      *first_dot = '\0';
+      if (lsp_is_builtin_module(word)) {
+        *first_dot = '.';
+        const LspBuiltin *builtin = lsp_builtin_find(func_name);
+        sent = builtin && send_builtin_hover(id, builtin, word, false);
+      } else {
+        sent = send_file_module_function_hover(id, word, func_name);
+      }
+    } else {
+      // Method call: user functions shadow built-ins of the same name.
+      Symbol *fn = find_function_named(func_name);
+      if (fn) {
+        send_symbol_hover(id, fn);
         free(word);
-        send_response(id, "null"); // Could enhance this later
         return;
       }
-
-      const char *method_doc = method_description(func_name);
-      if (method_doc) {
-        char hover_text[512];
-        snprintf(hover_text, sizeof(hover_text),
-                 "**method** %s(...)\n\n%s\n\n"
-                 "The expression before the dot is passed as the first argument.",
-                 func_name, method_doc);
-        bool sent = send_markdown_hover_response(id, hover_text);
-        free(module_name);
-        free(word);
-        if (!sent) {
-          send_response(id, "null");
-        }
-        return;
-      }
-
-      // Check if it's a file-based module
-      ImportedModule *mod = g_doc ? g_doc->imported_modules : NULL;
-      while (mod) {
-        if (mod->name && strcmp(mod->name, module_name) == 0) {
-          // Load exports if needed
-          if (!mod->exports && mod->file_path) {
-            mod->exports = load_module_exports(mod->file_path);
-          }
-
-          // Find the function in exports
-          Symbol *func_sym = mod->exports;
-          while (func_sym) {
-            if (func_sym->type == SYMBOL_FUNCTION &&
-                strcmp(func_sym->name, func_name) == 0) {
-              // Build hover info for the function
-              char *hover_text = NULL;
-              size_t hover_len = 0;
-              size_t hover_capacity = 0;
-              bool hover_ok = hover_appendf(
-                  &hover_text, &hover_len, &hover_capacity,
-                  LSP_HOVER_MAX_MARKDOWN_SIZE,
-                  "**function** `%s.%s`\n\n**Module:** `%s`\n\n", module_name,
-                  func_name, module_name);
-
-              // Show parameter information
-              if (hover_ok && func_sym->param_count > 0 && func_sym->param_names) {
-                hover_ok = hover_appendf(&hover_text, &hover_len, &hover_capacity,
-                                         LSP_HOVER_MAX_MARKDOWN_SIZE,
-                                         "**Parameters:**\n");
-
-                for (size_t i = 0; i < func_sym->param_count && hover_ok; i++) {
-                  const char *param_name = func_sym->param_names[i]
-                                               ? func_sym->param_names[i]
-                                               : "?";
-                  bool is_required = i < func_sym->required_param_count;
-                  bool is_variadic = func_sym->has_variadic && i == func_sym->param_count - 1;
-
-                  if (is_variadic) {
-                    hover_ok = hover_appendf(
-                        &hover_text, &hover_len, &hover_capacity,
-                        LSP_HOVER_MAX_MARKDOWN_SIZE, "- `...%s` (variadic)\n",
-                        param_name);
-                  } else if (!is_required) {
-                    hover_ok = hover_appendf(
-                        &hover_text, &hover_len, &hover_capacity,
-                        LSP_HOVER_MAX_MARKDOWN_SIZE, "- `%s` (optional)\n",
-                        param_name);
-                  } else {
-                    hover_ok = hover_appendf(
-                        &hover_text, &hover_len, &hover_capacity,
-                        LSP_HOVER_MAX_MARKDOWN_SIZE, "- `%s` (required)\n",
-                        param_name);
-                  }
-                }
-              } else if (hover_ok) {
-                hover_ok = hover_appendf(
-                    &hover_text, &hover_len, &hover_capacity,
-                    LSP_HOVER_MAX_MARKDOWN_SIZE, "**Parameters:** %zu\n",
-                    func_sym->param_count);
-              }
-
-              bool sent = hover_ok &&
-                          send_markdown_hover_response(id, hover_text ? hover_text : "");
-              free(hover_text);
-              free(module_name);
-              free(word);
-              if (!sent) {
-                send_response(id, "null");
-              }
-              return;
-            }
-            func_sym = func_sym->next;
-          }
-
-          // Function not found in module
-          free(module_name);
-          free(word);
-          send_response(id, "null");
-          return;
-        }
-        mod = mod->next;
-      }
-
-      free(module_name);
+      const LspBuiltin *builtin = lsp_builtin_find(func_name);
+      sent = builtin && lsp_builtin_accepts_receiver(builtin) &&
+             send_builtin_hover(id, builtin, func_name, true);
     }
-    free(word);
-    send_response(id, "null");
-    return;
-  }
-
-  // Check if it's a built-in module
-  const char *module_desc = get_module_description(word);
-  if (module_desc) {
-    char *escaped_name = malloc(strlen(word) * 2 + 1);
-    if (!escaped_name) {
-      free(word);
-      send_response(id, "null");
-      return;
-    }
-    json_escape(word, escaped_name, strlen(word) * 2 + 1);
-
-    char *hover_text = NULL;
-    size_t hover_len = 0;
-    size_t hover_capacity = 0;
-    bool hover_ok = hover_appendf(&hover_text, &hover_len, &hover_capacity,
-                                  LSP_HOVER_MAX_MARKDOWN_SIZE,
-                                  "**module** `%s`\n\n%s", escaped_name,
-                                  module_desc);
-    bool sent = hover_ok &&
-                send_markdown_hover_response(id, hover_text ? hover_text : "");
-
-    free(hover_text);
-    free(escaped_name);
     free(word);
     if (!sent) {
       send_response(id, "null");
@@ -344,37 +432,55 @@ void handle_hover(const char *id, const char *body) {
     return;
   }
 
-  // Check if it's a file-based module
-  if (g_doc) {
-    ImportedModule *mod = g_doc->imported_modules;
-    while (mod) {
-      if (mod->name && strcmp(mod->name, word) == 0) {
-        // Get module hover info
-        char *module_info = get_module_hover_info(mod);
-        if (module_info) {
-          bool sent = send_markdown_hover_response(id, module_info);
-          free(module_info);
-          free(word);
-          if (!sent) {
-            send_response(id, "null");
-          }
-          return;
-        }
-        break;
+  // `call name`: user functions, then built-ins, then callable variables.
+  Symbol *sym = after_call ? find_function_named(word) : NULL;
+  if (!sym && after_call) {
+    const LspBuiltin *builtin = lsp_builtin_find(word);
+    if (builtin) {
+      sent = send_builtin_hover(id, builtin, word, false);
+      free(word);
+      if (!sent) {
+        send_response(id, "null");
       }
-      mod = mod->next;
+      return;
     }
   }
-
-  // Find symbol
-  Symbol *sym = find_symbol_at_position(word, line, character);
-  free(word);
-
   if (!sym) {
-    send_response(id, "null");
+    sym = find_symbol_at_position(word, line, character);
+  }
+  if (sym) {
+    free(word);
+    send_symbol_hover(id, sym);
     return;
   }
 
+  // Module names, including the module segment of `call module.function`.
+  if (lsp_is_builtin_module(word)) {
+    sent = send_builtin_module_hover(id, word);
+  } else if (g_doc->imported_modules) {
+    for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
+      if (mod->name && strcmp(mod->name, word) == 0) {
+        char *module_info = get_module_hover_info(mod);
+        if (module_info) {
+          sent = send_markdown_hover_response(id, module_info);
+          free(module_info);
+        }
+        break;
+      }
+    }
+  }
+
+  if (!sent) {
+    const LspBuiltin *builtin = lsp_builtin_find(word);
+    sent = builtin && send_builtin_hover(id, builtin, word, false);
+  }
+  free(word);
+  if (!sent) {
+    send_response(id, "null");
+  }
+}
+
+static void send_symbol_hover(const char *id, Symbol *sym) {
   // Build hover info
   char *hover_text = NULL;
   size_t hover_len = 0;

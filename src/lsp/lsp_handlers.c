@@ -587,45 +587,10 @@ typedef struct {
 } FunctionContext;
 
 typedef struct {
-  const char *name;
-  const char *documentation;
-  const char *params[4];
-  size_t param_count;
-  size_t required_count;
-  bool variadic;
-} BuiltinSignature;
-
-typedef struct {
   size_t start;
   size_t end;
   bool is_named;
 } ArgSegment;
-
-static const BuiltinSignature BUILTIN_SIGNATURES[] = {
-    {"len", "Get length of list, string, or range", {"value"}, 1, 1, false},
-    {"split", "Split string by delimiter into list", {"text", "delimiter"}, 2,
-     2, false},
-    {"replace", "Replace all occurrences in a string",
-     {"text", "old", "new"}, 3, 3, false},
-    {"filter", "Filter a list with a callback function", {"list", "callback"},
-     2, 2, false},
-    {"map", "Transform a list with a callback function", {"list", "callback"},
-     2, 2, false},
-    {"join", "Join list of strings with delimiter", {"list", "delimiter"}, 2,
-     1, true},
-    {"min", "Minimum value across numbers", {"values"}, 1, 1, true},
-    {"max", "Maximum value across numbers", {"values"}, 1, 1, true},
-    {"write_file", "Write string content to file (path, content)",
-     {"path", "content"}, 2, 2, false},
-    {"read_file", "Read entire file content as string", {"path"}, 1, 1, false},
-    {"math.sqrt", "Square root of a number", {"number"}, 1, 1, false},
-    {"regex.match", "Check if pattern matches entire string",
-     {"text", "pattern"}, 2, 2, false},
-    {"regex.search", "Find first regex match in string", {"text", "pattern"},
-     2, 2, false},
-    {"regex.findall", "Find all regex matches in string", {"text", "pattern"},
-     2, 2, false},
-};
 
 static const char *const SEMANTIC_KEYWORDS[] = {
     "set",      "let",    "type",    "to",     "as",       "if",    "else",
@@ -695,25 +660,6 @@ static const char *strip_module_prefix(const char *name) {
   return dot ? dot + 1 : name;
 }
 
-static const BuiltinSignature *find_builtin_signature(const char *name) {
-  if (!name) {
-    return NULL;
-  }
-
-  for (size_t i = 0; i < sizeof(BUILTIN_SIGNATURES) / sizeof(BUILTIN_SIGNATURES[0]);
-       i++) {
-    if (strcmp(BUILTIN_SIGNATURES[i].name, name) == 0) {
-      return &BUILTIN_SIGNATURES[i];
-    }
-    const char *stripped = strip_module_prefix(BUILTIN_SIGNATURES[i].name);
-    if (stripped && strcmp(stripped, name) == 0) {
-      return &BUILTIN_SIGNATURES[i];
-    }
-  }
-
-  return NULL;
-}
-
 static Symbol *find_function_symbol(const char *name) {
   if (!g_doc || !g_doc->symbols || !name) {
     return NULL;
@@ -726,6 +672,61 @@ static Symbol *find_function_symbol(const char *name) {
   }
 
   return NULL;
+}
+
+typedef struct {
+  const LspBuiltin *builtin; /**< Built-in target, if any */
+  Symbol *function;          /**< User or file-module function, if any */
+} CallTarget;
+
+static Symbol *find_module_export(const char *module_name, size_t module_len,
+                                  const char *function_name) {
+  if (!g_doc) {
+    return NULL;
+  }
+  for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
+    if (!mod->name || strlen(mod->name) != module_len ||
+        strncmp(mod->name, module_name, module_len) != 0) {
+      continue;
+    }
+    if (!mod->exports && mod->file_path) {
+      mod->exports = load_module_exports(mod->file_path);
+    }
+    for (Symbol *sym = mod->exports; sym; sym = sym->next) {
+      if (sym->type == SYMBOL_FUNCTION && sym->name &&
+          strcmp(sym->name, function_name) == 0) {
+        return sym;
+      }
+    }
+    return NULL;
+  }
+  return NULL;
+}
+
+/* Resolve a call name using the runtime's dispatch order. */
+static bool resolve_call_target(const char *name, CallTarget *target) {
+  target->builtin = NULL;
+  target->function = NULL;
+  if (!name || !*name) {
+    return false;
+  }
+
+  const char *dot = strchr(name, '.');
+  if (dot) {
+    size_t prefix_len = 0;
+    if (lsp_builtin_module_prefix(name, &prefix_len)) {
+      target->builtin = lsp_builtin_find(name + prefix_len + 1);
+    } else if (!strchr(dot + 1, '.')) {
+      target->function =
+          find_module_export(name, (size_t)(dot - name), dot + 1);
+    }
+  } else {
+    target->function = find_function_symbol(name);
+    if (!target->function) {
+      target->builtin = lsp_builtin_find(name);
+    }
+  }
+  return target->builtin || target->function;
 }
 
 static bool get_line_span(const char *text, size_t zero_based_line,
@@ -1003,7 +1004,7 @@ static bool add_lexical_semantic_tokens(SemanticTokenEntry **tokens, size_t *cou
 
 static bool parse_call_context(const char *line, size_t line_len, size_t cursor_col,
                                char *func_name, size_t func_name_size,
-                               size_t *active_param) {
+                               size_t *active_param, size_t *context_start) {
   if (!line || !func_name || func_name_size == 0 || !active_param) {
     return false;
   }
@@ -1099,6 +1100,9 @@ static bool parse_call_context(const char *line, size_t line_len, size_t cursor_
   if (!found) {
     return false;
   }
+  if (context_start) {
+    *context_start = best_call_start;
+  }
 
   if (cursor_col <= args_start || args_start >= line_len) {
     *active_param = 0;
@@ -1161,7 +1165,8 @@ static bool parse_call_context(const char *line, size_t line_len, size_t cursor_
 
 static bool parse_method_context(const char *line, size_t line_len,
                                  size_t cursor_col, char *func_name,
-                                 size_t func_name_size, size_t *active_param) {
+                                 size_t func_name_size, size_t *active_param,
+                                 size_t *context_start) {
   if (!line || !func_name || func_name_size == 0 || !active_param) {
     return false;
   }
@@ -1234,6 +1239,9 @@ static bool parse_method_context(const char *line, size_t line_len,
 
   if (best_args_start == SIZE_MAX || best_name_len == 0) {
     return false;
+  }
+  if (context_start) {
+    *context_start = best_name_start;
   }
   size_t copy_len =
       best_name_len < func_name_size - 1 ? best_name_len : func_name_size - 1;
@@ -1653,200 +1661,136 @@ void handle_signature_help(const char *id, const char *body) {
     return;
   }
 
-  char function_name[128];
-  size_t active_param = 0;
-  bool method_context = false;
-  if (!parse_call_context(line_start, line_len, character, function_name,
-                          sizeof(function_name), &active_param)) {
-    method_context =
-        parse_method_context(line_start, line_len, character, function_name,
-                             sizeof(function_name), &active_param);
-    if (!method_context) {
-      send_response(id, "null");
-      return;
-    }
-  }
-
-  Symbol *function_sym = find_function_symbol(strip_module_prefix(function_name));
-  const BuiltinSignature *builtin = find_builtin_signature(function_name);
-  if (!function_sym && !builtin) {
-    int builtin_count = get_builtin_arg_count(function_name);
-    if (builtin_count < 0) {
-      send_response(id, "null");
-      return;
-    }
-  }
-
-  char *json = NULL;
-  size_t capacity = 0;
-  size_t len = 0;
-  bool ok = append_jsonf(&json, &capacity, &len,
-                         "{\"signatures\":[{\"label\":\"");
-  if (!ok) {
-    free(json);
+  char call_name[128];
+  char method_name[128];
+  size_t call_param = 0;
+  size_t method_param = 0;
+  size_t call_start = 0;
+  size_t method_start = 0;
+  bool has_call = parse_call_context(line_start, line_len, character, call_name,
+                                     sizeof(call_name), &call_param,
+                                     &call_start);
+  bool has_method =
+      parse_method_context(line_start, line_len, character, method_name,
+                           sizeof(method_name), &method_param, &method_start);
+  if (!has_call && !has_method) {
     send_response(id, "null");
     return;
   }
 
-  if (function_sym) {
-    char label[512];
-    size_t pos = 0;
-    pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "%s(",
-                            function_sym->name);
-    size_t first_param =
-        method_context && function_sym->param_count > 0 ? 1 : 0;
-    for (size_t i = first_param;
-         i < function_sym->param_count && pos < sizeof(label); i++) {
-      if (i > first_param) {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, ", ");
-      }
-      const char *pname =
-          function_sym->param_names && function_sym->param_names[i]
-              ? function_sym->param_names[i]
-              : "arg";
-      if (function_sym->has_variadic && i == function_sym->param_count - 1) {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "...%s", pname);
-      } else if (i >= function_sym->required_param_count) {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "%s=...", pname);
-      } else {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "%s", pname);
-      }
-    }
-    snprintf(label + (pos < sizeof(label) ? pos : sizeof(label) - 1),
-             pos < sizeof(label) ? sizeof(label) - pos : 1, ")");
+  // Prefer the innermost (rightmost) active invocation.
+  bool method_context = has_method && (!has_call || method_start > call_start);
+  const char *function_name = method_context ? method_name : call_name;
+  size_t active_param = method_context ? method_param : call_param;
 
-    char escaped_label[1024];
-    json_escape(label, escaped_label, sizeof(escaped_label));
-    ok = append_jsonf(&json, &capacity, &len, "%s\",", escaped_label);
-
-    if (ok) {
-      ok = append_jsonf(&json, &capacity, &len,
-                        "\"documentation\":\"User-defined function\","
-                        "\"parameters\":[");
-    }
-
-    for (size_t i = first_param; ok && i < function_sym->param_count; i++) {
-      const char *pname =
-          function_sym->param_names && function_sym->param_names[i]
-              ? function_sym->param_names[i]
-              : "arg";
-      char escaped_param[256];
-      json_escape(pname, escaped_param, sizeof(escaped_param));
-      ok = append_jsonf(&json, &capacity, &len, "%s{\"label\":\"%s\"}",
-                        i == first_param ? "" : ",", escaped_param);
-    }
-  } else if (builtin) {
-    char label[512];
-    size_t pos = (size_t)snprintf(label, sizeof(label), "%s(", function_name);
-    size_t first_param = method_context && builtin->param_count > 0 ? 1 : 0;
-    for (size_t i = first_param;
-         i < builtin->param_count && pos < sizeof(label); i++) {
-      if (i > first_param) {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, ", ");
-      }
-      if (builtin->variadic && i == builtin->param_count - 1) {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "...%s",
-                                builtin->params[i]);
-      } else {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "%s",
-                                builtin->params[i]);
-      }
-    }
-    snprintf(label + (pos < sizeof(label) ? pos : sizeof(label) - 1),
-             pos < sizeof(label) ? sizeof(label) - pos : 1, ")");
-
-    char escaped_label[1024];
-    char escaped_doc[1024];
-    json_escape(label, escaped_label, sizeof(escaped_label));
-    json_escape(builtin->documentation, escaped_doc, sizeof(escaped_doc));
-    ok = append_jsonf(&json, &capacity, &len,
-                      "%s\",\"documentation\":\"%s\",\"parameters\":[",
-                      escaped_label, escaped_doc);
-
-    for (size_t i = first_param; ok && i < builtin->param_count; i++) {
-      char escaped_param[256];
-      json_escape(builtin->params[i], escaped_param, sizeof(escaped_param));
-      ok = append_jsonf(&json, &capacity, &len, "%s{\"label\":\"%s\"}",
-                        i == first_param ? "" : ",", escaped_param);
-    }
-  } else {
-    int builtin_count = get_builtin_arg_count(function_name);
-    size_t generic_count = builtin_count < 0 ? 1 : (size_t)builtin_count;
-    if (builtin_count == -2) {
-      generic_count = 1;
-    }
-    if (method_context && generic_count > 0) {
-      generic_count--;
-    }
-
-    char label[256];
-    size_t pos = (size_t)snprintf(label, sizeof(label), "%s(", function_name);
-    for (size_t i = 0; i < generic_count && pos < sizeof(label); i++) {
-      if (i > 0) {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, ", ");
-      }
-      if (builtin_count == -2 && i == generic_count - 1) {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "...arg%zu",
-                                i + 1);
-      } else {
-        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "arg%zu",
-                                i + 1);
-      }
-    }
-    snprintf(label + (pos < sizeof(label) ? pos : sizeof(label) - 1),
-             pos < sizeof(label) ? sizeof(label) - pos : 1, ")");
-
-    char escaped_label[512];
-    json_escape(label, escaped_label, sizeof(escaped_label));
-    ok = append_jsonf(&json, &capacity, &len,
-                      "%s\",\"documentation\":\"Built-in function\","
-                      "\"parameters\":[",
-                      escaped_label);
-
-    for (size_t i = 0; ok && i < generic_count; i++) {
-      ok = append_jsonf(&json, &capacity, &len,
-                        "%s{\"label\":\"arg%zu\"}", i == 0 ? "" : ",", i + 1);
-    }
+  CallTarget target;
+  if (!resolve_call_target(function_name, &target)) {
+    send_response(id, "null");
+    return;
   }
 
+  char label[512];
+  char escaped[1024];
+  char *json = NULL;
+  size_t capacity = 0;
+  size_t len = 0;
   size_t param_count = 0;
   bool variadic = false;
-  if (function_sym) {
-    param_count = function_sym->param_count;
-    if (method_context && param_count > 0) {
-      param_count--;
+  bool ok = true;
+
+  if (target.function) {
+    // A method call passes its receiver as the first parameter.
+    Symbol *fn = target.function;
+    size_t first_param = method_context && fn->param_count > 0 ? 1 : 0;
+    size_t pos = (size_t)snprintf(label, sizeof(label), "%s(", function_name);
+    for (size_t i = first_param; i < fn->param_count && pos < sizeof(label);
+         i++) {
+      const char *pname =
+          fn->param_names && fn->param_names[i] ? fn->param_names[i] : "arg";
+      const char *sep = i > first_param ? ", " : "";
+      if (fn->has_variadic && i == fn->param_count - 1) {
+        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "%s...%s",
+                                sep, pname);
+      } else if (i >= fn->required_param_count) {
+        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "%s%s=...",
+                                sep, pname);
+      } else {
+        pos += (size_t)snprintf(label + pos, sizeof(label) - pos, "%s%s", sep,
+                                pname);
+      }
     }
-    variadic = function_sym->has_variadic;
-  } else if (builtin) {
-    param_count = builtin->param_count;
-    if (method_context && param_count > 0) {
-      param_count--;
+    if (pos < sizeof(label)) {
+      snprintf(label + pos, sizeof(label) - pos, ")");
     }
-    variadic = builtin->variadic;
+
+    json_escape(label, escaped, sizeof(escaped));
+    ok = append_jsonf(&json, &capacity, &len,
+                      "{\"signatures\":[{\"label\":\"%s\","
+                      "\"documentation\":\"User-defined function\","
+                      "\"parameters\":[",
+                      escaped);
+    for (size_t i = first_param; ok && i < fn->param_count; i++) {
+      const char *pname =
+          fn->param_names && fn->param_names[i] ? fn->param_names[i] : "arg";
+      json_escape(pname, escaped, sizeof(escaped));
+      ok = append_jsonf(&json, &capacity, &len, "%s{\"label\":\"%s\"}",
+                        i == first_param ? "" : ",", escaped);
+    }
+    param_count = fn->param_count - first_param;
+    variadic = fn->has_variadic;
   } else {
-    int builtin_count = get_builtin_arg_count(function_name);
-    if (builtin_count == -2) {
-      param_count = 1;
-      variadic = true;
-    } else if (builtin_count > 0) {
-      param_count = (size_t)builtin_count;
+    const LspBuiltin *builtin = target.builtin;
+    if (method_context && !lsp_builtin_accepts_receiver(builtin)) {
+      send_response(id, "null"); // `value.now()` has no valid signature.
+      return;
     }
-    if (method_context && param_count > 0) {
-      param_count--;
+    if (!lsp_builtin_format_signature(builtin, function_name, method_context,
+                                      label, sizeof(label))) {
+      send_response(id, "null");
+      return;
     }
+
+    char documentation[512];
+    if (method_context) {
+      snprintf(documentation, sizeof(documentation),
+               "%s. The receiver is passed as `%s`.", builtin->summary,
+               builtin->params[0]);
+    } else {
+      snprintf(documentation, sizeof(documentation), "%s.", builtin->summary);
+    }
+    char escaped_doc[1024];
+    json_escape(label, escaped, sizeof(escaped));
+    json_escape(documentation, escaped_doc, sizeof(escaped_doc));
+    ok = append_jsonf(&json, &capacity, &len,
+                      "{\"signatures\":[{\"label\":\"%s\","
+                      "\"documentation\":\"%s\",\"parameters\":[",
+                      escaped, escaped_doc);
+
+    size_t first_param = method_context ? 1 : 0;
+    for (size_t i = first_param; ok && i < builtin->param_count; i++) {
+      char param[64];
+      if (!lsp_builtin_format_param(builtin, i, param, sizeof(param))) {
+        ok = false;
+        break;
+      }
+      json_escape(param, escaped, sizeof(escaped));
+      ok = append_jsonf(&json, &capacity, &len, "%s{\"label\":\"%s\"}",
+                        i == first_param ? "" : ",", escaped);
+    }
+    param_count = builtin->param_count - first_param;
+    variadic = builtin->variadic;
   }
 
-  if (param_count > 0 && active_param >= param_count) {
-    active_param = variadic ? param_count - 1 : param_count - 1;
-  } else if (param_count == 0) {
+  // Extra arguments to a variadic function continue its last parameter.
+  if (param_count == 0) {
     active_param = 0;
+  } else if (active_param >= param_count && variadic) {
+    active_param = param_count - 1;
   }
 
   ok = ok && append_jsonf(&json, &capacity, &len,
-                          "]"
-                          "}],\"activeSignature\":0,\"activeParameter\":%zu}",
+                          "]}],\"activeSignature\":0,\"activeParameter\":%zu}",
                           active_param);
-
   if (!ok || !json) {
     free(json);
     send_response(id, "null");
@@ -1961,20 +1905,19 @@ void handle_inlay_hints(const char *id, const char *body) {
         const char *param_names[16];
         size_t param_count = 0;
 
-        Symbol *sym = find_function_symbol(strip_module_prefix(function_name));
-        if (sym && sym->param_names) {
+        CallTarget target;
+        resolve_call_target(function_name, &target);
+        if (target.function && target.function->param_names) {
+          Symbol *sym = target.function;
           param_count = sym->param_count > 16 ? 16 : sym->param_count;
           for (size_t p = 0; p < param_count; p++) {
             param_names[p] =
                 sym->param_names[p] ? sym->param_names[p] : "arg";
           }
-        } else {
-          const BuiltinSignature *builtin = find_builtin_signature(function_name);
-          if (builtin) {
-            param_count = builtin->param_count > 16 ? 16 : builtin->param_count;
-            for (size_t p = 0; p < param_count; p++) {
-              param_names[p] = builtin->params[p];
-            }
+        } else if (target.builtin) {
+          param_count = target.builtin->param_count;
+          for (size_t p = 0; p < param_count; p++) {
+            param_names[p] = target.builtin->params[p];
           }
         }
 

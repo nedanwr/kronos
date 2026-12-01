@@ -394,7 +394,7 @@ This document outlines the planned features and release schedule for Kronos.
 
 #### Scope
 
-- 🚧 **Core Standard Library Completion (Beta)** - Runtime functions implemented; editor metadata and platform validation remain in progress
+- 🚧 **Core Standard Library Completion (Beta)** - Runtime functions and editor support implemented; Windows-host validation remains in progress
   - **Math:** `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `log()`, `log10()`, `exp()`, `cbrt()`
   - **String:** `find()`, `rfind()`, `count()`, `capitalize()`, `title()`
   - **Date/Time:** `now()`, `format_date()`, `parse_date()`, `sleep()`
@@ -404,6 +404,7 @@ This document outlines the planned features and release schedule for Kronos.
   - **System:** `exit()`, `args()`, `env()`
   - **JSON:** `parse_json()`, `to_json()`
   - **Modules in scope:** `math`, `string`, `os`, `json`, `time`, `collections`, `regex`
+  - **Editor support:** Signature help, hover, argument-count and receiver-type diagnostics, inlay hints, and module and method completion cover every built-in in direct, module-qualified, and method calls. Method signatures omit the receiver, and method completion is filtered by the receiver's type when it is known. Unit tests check the editor metadata against the runtime.
 
 - ✅ **Method Chaining (Beta)** - Fluent API support with parser/runtime and
   LSP hardening (completed)

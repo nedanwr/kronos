@@ -100,3 +100,9 @@ BuiltinHandler vm_find_builtin(const char *name) {
                               sizeof(BuiltinEntry), builtin_compare);
   return result ? result->handler : NULL;
 }
+
+size_t vm_builtin_count(void) { return builtin_table_size; }
+
+const char *vm_builtin_name_at(size_t index) {
+  return index < builtin_table_size ? builtin_table[index].name : NULL;
+}

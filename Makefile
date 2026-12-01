@@ -37,6 +37,7 @@ LSP_OBJ = $(LSP_SRC:.c=.o)
 LSP_SERVER_SRC = src/lsp/lsp_main.c \
                  src/lsp/lsp_messages.c \
                  src/lsp/lsp_utils.c \
+                 src/lsp/lsp_builtins.c \
                  src/lsp/lsp_diagnostics.c \
                  src/lsp/lsp_handlers.c \
                  src/lsp/lsp_completion.c \
@@ -155,6 +156,7 @@ TEST_UNIT_SRC = tests/unit/test_tokenizer.c \
                 tests/unit/test_date.c \
                 tests/unit/test_gc.c \
                 tests/unit/test_lsp_utils.c \
+                tests/unit/test_lsp_builtins.c \
                 tests/unit/test_main.c
 
 # Unit test object files
@@ -167,7 +169,7 @@ TEST_TARGET = tests/unit/kronos_unit_tests
 # Object files for unit tests (exclude main.o)
 TEST_OBJ_SRC = $(CORE_SRC) $(FRONTEND_SRC) $(COMPILER_SRC) $(VM_SRC)
 TEST_OBJ_BASE = $(TEST_OBJ_SRC:.c=.o)
-TEST_UNIT_EXTRA_OBJ = src/lsp/lsp_utils.o
+TEST_UNIT_EXTRA_OBJ = src/lsp/lsp_utils.o src/lsp/lsp_builtins.o
 
 # Build unit tests
 $(TEST_TARGET): $(TEST_OBJ_BASE) $(TEST_UNIT_EXTRA_OBJ) $(TEST_OBJ)
@@ -216,6 +218,11 @@ TEST_LSP_TARGET = tests/lsp/kronos_lsp_tests
 # Build LSP tests
 test-lsp: lsp $(TEST_LSP_TARGET)
 	./$(TEST_LSP_TARGET)
+
+# Run kronos-lsp under Valgrind across integration and example files.
+.PHONY: test-lsp-memory
+test-lsp-memory: lsp
+	python3 tests/lsp/test_lsp_valgrind.py
 
 $(TEST_LSP_TARGET): tests/lsp/test_lsp_main.c $(TEST_LSP_OBJ) $(TEST_FRAMEWORK_SRC:.c=.o) $(TEST_OBJ_BASE)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)

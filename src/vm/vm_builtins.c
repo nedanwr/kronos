@@ -344,7 +344,9 @@ static int run_function_callback(KronosVM *vm, const char *callback_name,
 
 int builtin_read_file(KronosVM *vm, uint8_t arg_count) {
   if (arg_count != 1)
-    return vm_errorf(vm, KRONOS_ERR_RUNTIME, "Expected 1 argument");
+    return vm_errorf(vm, KRONOS_ERR_RUNTIME,
+                     "Function 'read_file' expects 1 argument, got %d",
+                     arg_count);
   KronosValue *path_val;
   POP_OR_RETURN(vm, path_val);
   if (path_val->type != VAL_STRING) {

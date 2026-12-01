@@ -64,6 +64,18 @@ set doubled to list 1, 2, 3.filter(function with x: return x is greater than 1).
 Method calls retain the called function's argument-count and type validation.
 Use the traditional `call name with ...` syntax for named arguments.
 
+Any function that takes at least one argument can be called as a method,
+including your own functions. Functions that take no arguments, such as `now`
+and `args`, cannot.
+
+A function you define with the same name as a built-in replaces that built-in
+in both `call name` and method calls. A module-qualified call, such as
+`call string.count with text, "a"`, always uses the built-in.
+
+In the editor, signature help, hover, and argument-count errors for a method
+call leave out the receiver. For example, `text.find(` shows
+`find(substring)`.
+
 ## Default Parameter Values
 
 Functions can have parameters with default values. Parameters with defaults are optional when calling the function:

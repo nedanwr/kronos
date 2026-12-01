@@ -724,6 +724,11 @@ static ExprType infer_type_internal(ASTNode *node, Symbol *symbols, AST *ast,
         return annotated;
       }
     }
+    if (sym && sym->type == SYMBOL_PARAMETER) {
+      // Unannotated parameters can receive any value; an unrelated global
+      // assignment with the same name says nothing about them.
+      return TYPE_UNKNOWN;
+    }
     // If no explicit type annotation, try to infer from assigned value
     if (ast) {
       ASTNode *assign_node = find_variable_assignment(ast, node->as.var_name);
@@ -776,11 +781,20 @@ static ExprType infer_type_internal(ASTNode *node, Symbol *symbols, AST *ast,
     // For lists/strings, return the element type
     ExprType container_type =
         infer_type_internal(node->as.index.list_expr, symbols, ast, depth + 1);
-    if (container_type == TYPE_MAP) {
-      // Map indexing returns the value type, which we can't infer statically
-      return TYPE_UNKNOWN;
+    if (container_type == TYPE_STRING) {
+      return TYPE_STRING; // A one-character string
     }
-    return container_type;
+    if (container_type == TYPE_RANGE) {
+      return TYPE_NUMBER;
+    }
+    // List items and map values can hold any type.
+    return TYPE_UNKNOWN;
+  }
+  case AST_CALL: {
+    // Built-in results are known; user functions and module calls are not.
+    const LspBuiltin *builtin = lsp_resolve_builtin_call(
+        node->as.call.name, symbols ? symbols : (g_doc ? g_doc->symbols : NULL));
+    return builtin ? builtin->returns : TYPE_UNKNOWN;
   }
   case AST_RANGE:
     return TYPE_RANGE;
@@ -797,6 +811,20 @@ static ExprType infer_type_internal(ASTNode *node, Symbol *symbols, AST *ast,
 
 // Public API wrapper - starts recursion with depth 0
 ExprType infer_type_with_ast(ASTNode *node, Symbol *symbols, AST *ast) {
+  return infer_type_internal(node, symbols, ast, 0);
+}
+
+ExprType infer_receiver_type_with_ast(ASTNode *node, Symbol *symbols,
+                                      AST *ast) {
+  if (node && node->type == AST_VAR) {
+    // Mutable variables may be reassigned to another type, and inference
+    // only sees their first assignment.
+    Symbol *sym = lsp_find_symbol_for_var_node(node);
+    if (!sym || (!sym->type_name && (sym->type != SYMBOL_VARIABLE ||
+                                     sym->is_mutable))) {
+      return TYPE_UNKNOWN;
+    }
+  }
   return infer_type_internal(node, symbols, ast, 0);
 }
 
@@ -1590,6 +1618,191 @@ static char *lsp_describe_expr_type(ASTNode *node, Symbol *symbols, AST *ast) {
   }
 }
 
+/* Width of `.name` for method calls or `call name` for traditional calls. */
+static size_t call_name_span(const ASTNode *node) {
+  size_t name_len = node->as.call.name ? strlen(node->as.call.name) : 0;
+  return node->as.call.is_method ? name_len + 1 : name_len + 5;
+}
+
+static void format_arity_message(char *out, size_t out_size, const char *kind,
+                                 const char *name, size_t min_args,
+                                 size_t max_args, size_t actual) {
+  const char *qualifier = "";
+  size_t expected = min_args;
+  if (min_args != max_args) {
+    if (actual > max_args) {
+      qualifier = "at most ";
+      expected = max_args;
+    } else {
+      qualifier = "at least ";
+    }
+  }
+  snprintf(out, out_size, "%s '%s' expects %s%zu argument%s, but got %zu",
+           kind, name, qualifier, expected, expected == 1 ? "" : "s", actual);
+}
+
+/*
+ * Report argument-count and receiver-type errors for a call that resolves to a
+ * built-in. Method calls are described without their implicit receiver.
+ * Returns false when the call does not resolve to a built-in.
+ */
+static bool check_builtin_call_signature(ASTNode *node, Symbol *symbols,
+                                         AST *ast,
+                                         char **diagnostics, size_t *pos,
+                                         size_t *remaining,
+                                         bool *has_diagnostics,
+                                         size_t *capacity, bool check_types) {
+  if (!node || node->type != AST_CALL || !node->as.call.name) {
+    return false;
+  }
+  const char *name = node->as.call.name;
+  const LspBuiltin *builtin = lsp_resolve_builtin_call(name, symbols);
+  if (!builtin) {
+    return false;
+  }
+
+  size_t arg_count = node->as.call.arg_count;
+  bool is_method = node->as.call.is_method;
+  char message[LSP_ERROR_MSG_SIZE];
+  message[0] = '\0';
+
+  if (is_method && !lsp_builtin_accepts_receiver(builtin)) {
+    snprintf(message, sizeof(message),
+             "Method '%s' cannot be called on a value; it takes no arguments",
+             builtin->name);
+  } else if (!lsp_builtin_accepts_arg_count(builtin, arg_count)) {
+    size_t min_args = lsp_builtin_min_args(builtin);
+    size_t max_args = lsp_builtin_max_args(builtin);
+    if (is_method) {
+      // The receiver occupies the first parameter.
+      min_args = min_args > 0 ? min_args - 1 : 0;
+      max_args = max_args == SIZE_MAX ? SIZE_MAX : max_args - 1;
+      format_arity_message(message, sizeof(message), "Method", builtin->name,
+                           min_args, max_args,
+                           arg_count > 0 ? arg_count - 1 : 0);
+    } else {
+      // Match the runtime, which reports the unqualified built-in name.
+      format_arity_message(message, sizeof(message), "Function",
+                           builtin->name, min_args, max_args, arg_count);
+    }
+  } else if (check_types && is_method && arg_count > 0 &&
+             builtin->receiver_types != 0) {
+    ExprType receiver_type =
+        infer_receiver_type_with_ast(node->as.call.args[0], symbols, ast);
+    if (!lsp_builtin_accepts_type(builtin, receiver_type)) {
+      char expected[64];
+      lsp_builtin_describe_types(builtin->receiver_types, expected,
+                                 sizeof(expected));
+      snprintf(message, sizeof(message),
+               "Function '%s' requires %s argument, but the receiver is %s",
+               builtin->name, expected, lsp_expr_type_name(receiver_type));
+    }
+  }
+
+  if (message[0] != '\0') {
+    char escaped[LSP_ERROR_MSG_SIZE * 2];
+    json_escape(message, escaped, sizeof(escaped));
+    size_t line = node->line > 0 ? node->line - 1 : 0;
+    size_t col = node->column > 0 ? node->column - 1 : 0;
+    size_t needed = strlen(escaped) + 200;
+    SAFE_DIAGNOSTICS_WRITE(
+        diagnostics, capacity, pos, remaining, needed,
+        "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
+        "\"end\":{\"line\":%zu,\"character\":%zu}},"
+        "\"severity\":1,\"message\":\"%s\"}",
+        *has_diagnostics ? "," : "", line, col, line,
+        col + call_name_span(node), escaped);
+    *has_diagnostics = true;
+  }
+  return true;
+}
+
+/*
+ * Validate built-in calls inside expressions that the main expression checker
+ * does not traverse. Receiver types are not checked inside lambdas, whose
+ * parameters are not tracked by type inference.
+ */
+static void check_nested_builtin_calls(ASTNode *node, Symbol *symbols,
+                                       AST *ast,
+                                       char **diagnostics, size_t *pos,
+                                       size_t *remaining,
+                                       bool *has_diagnostics, size_t *capacity,
+                                       int depth, bool check_types) {
+  if (!node || depth > MAX_AST_DEPTH) {
+    return;
+  }
+
+#define VISIT(child)                                                           \
+  check_nested_builtin_calls((child), symbols, ast, diagnostics, pos,          \
+                             remaining, has_diagnostics, capacity, depth + 1,  \
+                             check_types)
+
+  switch (node->type) {
+  case AST_CALL:
+    check_builtin_call_signature(node, symbols, ast, diagnostics, pos,
+                                 remaining, has_diagnostics, capacity,
+                                 check_types);
+    for (size_t i = 0; i < node->as.call.arg_count; i++) {
+      VISIT(node->as.call.args[i]);
+    }
+    break;
+  case AST_BINOP:
+    VISIT(node->as.binop.left);
+    VISIT(node->as.binop.right);
+    break;
+  case AST_LIST:
+    for (size_t i = 0; i < node->as.list.element_count; i++) {
+      VISIT(node->as.list.elements[i]);
+    }
+    break;
+  case AST_TUPLE:
+    for (size_t i = 0; i < node->as.tuple.element_count; i++) {
+      VISIT(node->as.tuple.elements[i]);
+    }
+    break;
+  case AST_MAP:
+    for (size_t i = 0; i < node->as.map.entry_count; i++) {
+      VISIT(node->as.map.keys[i]);
+      VISIT(node->as.map.values[i]);
+    }
+    break;
+  case AST_INDEX:
+    VISIT(node->as.index.list_expr);
+    VISIT(node->as.index.index);
+    break;
+  case AST_SLICE:
+    VISIT(node->as.slice.list_expr);
+    VISIT(node->as.slice.start);
+    VISIT(node->as.slice.end);
+    break;
+  case AST_RANGE:
+    VISIT(node->as.range.start);
+    VISIT(node->as.range.end);
+    VISIT(node->as.range.step);
+    break;
+  case AST_LIST_COMPREHENSION:
+    VISIT(node->as.list_comprehension.iterable);
+    VISIT(node->as.list_comprehension.element_expr);
+    VISIT(node->as.list_comprehension.condition);
+    break;
+  case AST_FSTRING:
+    for (size_t i = 0; i < node->as.fstring.part_count; i++) {
+      VISIT(node->as.fstring.parts[i]);
+    }
+    break;
+  case AST_LAMBDA:
+    if (node->as.lambda.body_expr) {
+      check_nested_builtin_calls(node->as.lambda.body_expr, symbols, ast,
+                                 diagnostics, pos, remaining, has_diagnostics,
+                                 capacity, depth + 1, false);
+    }
+    break;
+  default:
+    break;
+  }
+#undef VISIT
+}
+
 void check_function_calls(AST *ast, const char *text, Symbol *symbols,
                           char **diagnostics, size_t *pos, size_t *remaining,
                           bool *has_diagnostics, size_t *capacity) {
@@ -1614,10 +1827,9 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
         if (module_name) {
           strncpy(module_name, func_name, module_len);
           module_name[module_len] = '\0';
-          if (strcmp(module_name, "math") == 0 ||
-              strcmp(module_name, "regex") == 0 ||
-              strcmp(module_name, "os") == 0) {
-            actual_func_name = dot + 1;
+          actual_func_name = dot + 1;
+          if (lsp_is_builtin_module(module_name)) {
+            // Validated below with the shared built-in metadata.
           } else if (is_module_imported(module_name)) {
             // File-based module - validate function exists
             ImportedModule *mod = g_doc ? g_doc->imported_modules : NULL;
@@ -1658,8 +1870,8 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
                     }
 
                     if (arg_error) {
-                      size_t line = 1, col = 0;
-                      find_call_position(text, func_name, &line, &col);
+                      size_t line = node->line > 0 ? node->line : 1;
+                      size_t col = node->column > 0 ? node->column - 1 : 0;
 
                       char escaped_msg_final[LSP_ERROR_MSG_SIZE];
                       json_escape(escaped_msg, escaped_msg_final,
@@ -1673,8 +1885,9 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
                           "\"end\":{\"line\":%zu,\"character\":%zu}},"
                           "\"severity\":2,"
                           "\"message\":\"%s\"}",
-                          *has_diagnostics ? "," : "", line - 1, col - 1,
-                          line - 1, col + strlen(func_name), escaped_msg_final);
+                          *has_diagnostics ? "," : "", line - 1, col,
+                          line - 1, col + call_name_span(node),
+                          escaped_msg_final);
                       *has_diagnostics = true;
                     }
                     break;
@@ -1684,8 +1897,8 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
 
                 if (!found) {
                   // Function not found in module
-                  size_t line = 1, col = 0;
-                  find_call_position(text, func_name, &line, &col);
+                  size_t line = node->line > 0 ? node->line : 1;
+                  size_t col = node->column > 0 ? node->column - 1 : 0;
 
                   char escaped_msg[LSP_ERROR_MSG_SIZE];
                   snprintf(escaped_msg, sizeof(escaped_msg),
@@ -1703,8 +1916,8 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
                       "\"end\":{\"line\":%zu,\"character\":%zu}},"
                       "\"severity\":2,"
                       "\"message\":\"%s\"}",
-                      *has_diagnostics ? "," : "", line - 1, col - 1, line - 1,
-                      col + strlen(func_name), escaped_msg_final);
+                      *has_diagnostics ? "," : "", line - 1, col, line - 1,
+                      col + call_name_span(node), escaped_msg_final);
                   *has_diagnostics = true;
                 }
                 break;
@@ -1721,125 +1934,34 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
         }
       }
 
-      // Check built-in functions
-      int expected_args = get_builtin_arg_count(actual_func_name);
-      if (strcmp(actual_func_name, "exit") == 0) {
-        // exit has one optional status argument, unlike fixed-arity builtins.
-        if (arg_count > 1) {
-          size_t line = 1, col = 0;
-          find_call_position(text, func_name, &line, &col);
-          SAFE_DIAGNOSTICS_WRITE(
-              diagnostics, capacity, pos, remaining, 320,
-              "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
-              "\"end\":{\"line\":%zu,\"character\":%zu}},"
-              "\"severity\":1,"
-              "\"message\":\"Function 'exit' expects at most 1 argument, but got %zu\"}",
-              *has_diagnostics ? "," : "", line - 1, col, line - 1,
-              col + strlen(func_name), arg_count);
-          *has_diagnostics = true;
-        }
-      } else if (expected_args > 0) {
-        if ((size_t)expected_args != arg_count) {
-          // Find position in source text
-          size_t line = 1, col = 0;
-          find_call_position(text, func_name, &line, &col);
+      // Unqualified user functions take precedence over built-ins at runtime;
+      // built-in module prefixes always dispatch to the built-in registry.
+      Symbol *sym = dot ? NULL : find_symbol(func_name);
+      if (sym && sym->type == SYMBOL_FUNCTION) {
+        // Validate argument count with default/variadic support
+        size_t required = sym->required_param_count;
+        size_t max_args = sym->has_variadic ? SIZE_MAX : sym->param_count;
+        bool arg_error = false;
+        char escaped_msg[LSP_ERROR_MSG_SIZE];
 
-          char escaped_msg[LSP_ERROR_MSG_SIZE];
+        if (arg_count < required) {
+          arg_error = true;
           snprintf(escaped_msg, sizeof(escaped_msg),
-                   "Function '%s' expects %d argument%s, but got %zu",
-                   func_name, expected_args, expected_args == 1 ? "" : "s",
-                   arg_count);
-          char escaped_msg_final[LSP_ERROR_MSG_SIZE];
-          json_escape(escaped_msg, escaped_msg_final,
-                      sizeof(escaped_msg_final));
-
-          size_t needed = strlen(escaped_msg_final) + 200;
-          SAFE_DIAGNOSTICS_WRITE(
-              diagnostics, capacity, pos, remaining, needed,
-              "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
-              "\"end\":{\"line\":%zu,\"character\":%zu}},"
-              "\"severity\":1,"
-              "\"message\":\"%s\"}",
-              *has_diagnostics ? "," : "", line - 1, col, line - 1, col + 20,
-              escaped_msg_final);
-          *has_diagnostics = true;
-        }
-      } else if (expected_args == -2) {
-        // Variable arguments - check at least 1
-        if (arg_count < 1) {
-          size_t line = 1, col = 0;
-          find_call_position(text, func_name, &line, &col);
-
-          char escaped_msg[LSP_ERROR_MSG_SIZE];
+                   "Function '%s' requires at least %zu argument%s, but got %zu",
+                   func_name, required,
+                   required == 1 ? "" : "s", arg_count);
+        } else if (arg_count > max_args) {
+          arg_error = true;
           snprintf(escaped_msg, sizeof(escaped_msg),
-                   "Function '%s' expects at least 1 argument, but got %zu",
-                   func_name, arg_count);
-          char escaped_msg_final[LSP_ERROR_MSG_SIZE];
-          json_escape(escaped_msg, escaped_msg_final,
-                      sizeof(escaped_msg_final));
-
-          size_t needed = strlen(escaped_msg_final) + 200;
-          SAFE_DIAGNOSTICS_WRITE(
-              diagnostics, capacity, pos, remaining, needed,
-              "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
-              "\"end\":{\"line\":%zu,\"character\":%zu}},"
-              "\"severity\":1,"
-              "\"message\":\"%s\"}",
-              *has_diagnostics ? "," : "", line - 1, col, line - 1, col + 20,
-              escaped_msg_final);
-          *has_diagnostics = true;
+                   "Function '%s' accepts at most %zu argument%s, but got %zu",
+                   func_name, sym->param_count,
+                   sym->param_count == 1 ? "" : "s", arg_count);
         }
-      } else {
-        // Check user-defined functions
-        Symbol *sym = find_symbol(func_name);
-        if (sym && sym->type == SYMBOL_FUNCTION) {
-          // Validate argument count with default/variadic support
-          size_t required = sym->required_param_count;
-          size_t max_args = sym->has_variadic ? SIZE_MAX : sym->param_count;
-          bool arg_error = false;
-          char escaped_msg[LSP_ERROR_MSG_SIZE];
 
-          if (arg_count < required) {
-            arg_error = true;
-            snprintf(escaped_msg, sizeof(escaped_msg),
-                     "Function '%s' requires at least %zu argument%s, but got %zu",
-                     func_name, required,
-                     required == 1 ? "" : "s", arg_count);
-          } else if (arg_count > max_args) {
-            arg_error = true;
-            snprintf(escaped_msg, sizeof(escaped_msg),
-                     "Function '%s' accepts at most %zu argument%s, but got %zu",
-                     func_name, sym->param_count,
-                     sym->param_count == 1 ? "" : "s", arg_count);
-          }
-
-          if (arg_error) {
-            size_t line = 1, col = 0;
-            find_call_position(text, func_name, &line, &col);
-
-            char escaped_msg_final[LSP_ERROR_MSG_SIZE];
-            json_escape(escaped_msg, escaped_msg_final,
-                        sizeof(escaped_msg_final));
-
-            size_t needed = strlen(escaped_msg_final) + 200;
-            SAFE_DIAGNOSTICS_WRITE(
-                diagnostics, capacity, pos, remaining, needed,
-                "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
-                "\"end\":{\"line\":%zu,\"character\":%zu}},"
-                "\"severity\":1,"
-                "\"message\":\"%s\"}",
-                *has_diagnostics ? "," : "", line - 1, col, line - 1, col + 20,
-                escaped_msg_final);
-            *has_diagnostics = true;
-          }
-        } else if (!sym) {
-          // Undefined function (not built-in and not user-defined)
+        if (arg_error) {
           size_t line = 1, col = 0;
           find_call_position(text, func_name, &line, &col);
 
-          char escaped_msg[LSP_ERROR_MSG_SIZE];
-          snprintf(escaped_msg, sizeof(escaped_msg), "Undefined function '%s'",
-                   func_name);
           char escaped_msg_final[LSP_ERROR_MSG_SIZE];
           json_escape(escaped_msg, escaped_msg_final,
                       sizeof(escaped_msg_final));
@@ -1855,6 +1977,46 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
               escaped_msg_final);
           *has_diagnostics = true;
         }
+      } else if (check_builtin_call_signature(node, symbols, ast,
+                                              diagnostics, pos, remaining,
+                                              has_diagnostics, capacity,
+                                              true)) {
+        // Built-in arity and receiver types were validated above.
+      } else if (dot ? !find_symbol(dot + 1) : !sym) {
+        // Not a user function, callable variable, or built-in. A built-in
+        // module prefix falls back to a same-named function at runtime.
+        size_t line = node->line > 0 ? node->line - 1 : 0;
+        size_t col = node->column > 0 ? node->column - 1 : 0;
+
+        char escaped_msg[LSP_ERROR_MSG_SIZE];
+        if (dot) {
+          snprintf(escaped_msg, sizeof(escaped_msg),
+                   "Function '%s' not found in module '%.*s'", dot + 1,
+                   (int)(dot - func_name), func_name);
+        } else {
+          snprintf(escaped_msg, sizeof(escaped_msg),
+                   "Undefined function '%s'", func_name);
+        }
+        char escaped_msg_final[LSP_ERROR_MSG_SIZE];
+        json_escape(escaped_msg, escaped_msg_final, sizeof(escaped_msg_final));
+
+        size_t needed = strlen(escaped_msg_final) + 200;
+        SAFE_DIAGNOSTICS_WRITE(
+            diagnostics, capacity, pos, remaining, needed,
+            "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
+            "\"end\":{\"line\":%zu,\"character\":%zu}},"
+            "\"severity\":1,"
+            "\"message\":\"%s\"}",
+            *has_diagnostics ? "," : "", line, col, line,
+            col + call_name_span(node), escaped_msg_final);
+        *has_diagnostics = true;
+      }
+
+      // Statement-level call arguments are not visited by check_expression.
+      for (size_t j = 0; j < arg_count; j++) {
+        check_nested_builtin_calls(node->as.call.args[j], symbols, ast,
+                                   diagnostics, pos, remaining,
+                                   has_diagnostics, capacity, 0, true);
       }
     }
 
@@ -2442,63 +2604,8 @@ static void check_expression_recursive(ASTNode *node, const char *text,
 
   // Check function calls recursively
   if (node->type == AST_CALL) {
-    if (node->as.call.is_method) {
-      const char *name = node->as.call.name;
-      int expected = get_builtin_arg_count(name);
-      const char *message = NULL;
-      char message_buffer[LSP_ERROR_MSG_SIZE];
-
-      if (expected >= 0 && node->as.call.arg_count != (size_t)expected) {
-        size_t explicit_expected = expected > 0 ? (size_t)expected - 1 : 0;
-        size_t explicit_actual =
-            node->as.call.arg_count > 0 ? node->as.call.arg_count - 1 : 0;
-        snprintf(message_buffer, sizeof(message_buffer),
-                 "Method '%s' expects %zu argument%s, got %zu", name,
-                 explicit_expected, explicit_expected == 1 ? "" : "s",
-                 explicit_actual);
-        message = message_buffer;
-      } else if (node->as.call.arg_count > 0) {
-        ExprType receiver_type =
-            infer_type_with_ast(node->as.call.args[0], symbols, ast);
-        bool requires_list =
-            strcmp(name, "reverse") == 0 || strcmp(name, "sort") == 0 ||
-            strcmp(name, "filter") == 0 || strcmp(name, "map") == 0;
-        bool requires_string =
-            strcmp(name, "uppercase") == 0 || strcmp(name, "lowercase") == 0 ||
-            strcmp(name, "trim") == 0 || strcmp(name, "split") == 0 ||
-            strcmp(name, "contains") == 0 ||
-            strcmp(name, "starts_with") == 0 ||
-            strcmp(name, "ends_with") == 0 || strcmp(name, "replace") == 0;
-
-        if (requires_list && receiver_type != TYPE_LIST &&
-            receiver_type != TYPE_UNKNOWN) {
-          snprintf(message_buffer, sizeof(message_buffer),
-                   "Function '%s' requires a list argument", name);
-          message = message_buffer;
-        } else if (requires_string && receiver_type != TYPE_STRING &&
-                   receiver_type != TYPE_UNKNOWN) {
-          snprintf(message_buffer, sizeof(message_buffer),
-                   "Function '%s' requires a string argument", name);
-          message = message_buffer;
-        }
-      }
-
-      if (message) {
-        char escaped[LSP_ERROR_MSG_SIZE];
-        json_escape(message, escaped, sizeof(escaped));
-        size_t line = node->line > 0 ? node->line - 1 : 0;
-        size_t col = node->column > 0 ? node->column - 1 : 0;
-        size_t needed = strlen(escaped) + strlen(name) + 200;
-        SAFE_DIAGNOSTICS_WRITE(
-            diagnostics, capacity, pos, remaining, needed,
-            "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
-            "\"end\":{\"line\":%zu,\"character\":%zu}},"
-            "\"severity\":1,\"message\":\"%s\"}",
-            *has_diagnostics ? "," : "", line, col, line,
-            col + strlen(name) + 1, escaped);
-        *has_diagnostics = true;
-      }
-    }
+    check_builtin_call_signature(node, symbols, ast, diagnostics, pos,
+                                 remaining, has_diagnostics, capacity, true);
 
     for (size_t i = 0; i < node->as.call.arg_count; i++) {
       check_expression_recursive(node->as.call.args[i], text, symbols, ast,
@@ -2507,6 +2614,11 @@ static void check_expression_recursive(ASTNode *node, const char *text,
     }
     return;
   }
+
+  // Remaining expression kinds are not otherwise traversed here; still
+  // validate built-in calls nested inside them.
+  check_nested_builtin_calls(node, symbols, ast, diagnostics, pos, remaining,
+                             has_diagnostics, capacity, depth, true);
 }
 
 // Public wrapper that starts with depth 0
@@ -3283,8 +3395,7 @@ void check_undefined_variables(AST *ast, const char *text, Symbol *symbols,
         if (module_name) {
           strncpy(module_name, func_name, module_len);
           module_name[module_len] = '\0';
-          if (strcmp(module_name, "math") == 0 ||
-              strcmp(module_name, "regex") == 0) {
+          if (lsp_is_builtin_module(module_name)) {
             actual_func_name = dot + 1;
           } else if (is_module_imported(module_name)) {
             // File-based module - skip type checking for now
@@ -4219,6 +4330,9 @@ void check_diagnostics(const char *uri, const char *text,
   if (tokens) {
     ast = parse(tokens, NULL);
     if (!ast || ast->count == 0) {
+      // An empty AST is not stored in the document state.
+      ast_free(ast);
+      ast = NULL;
       // Parse error - use first token position as estimate
       if (tokens->count > 0) {
         size_t line = 1, col = 1;
