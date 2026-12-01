@@ -22,6 +22,37 @@ set timestamp to call time.now
 set date to call time.format_date with timestamp, "%Y-%m-%d"
 ```
 
+### Parsing dates
+
+`parse_date(text, format)` uses the same numeric format rules on macOS, Linux, and Windows:
+
+| Directive | Required input |
+| --- | --- |
+| `%Y` | Four-digit year, `0001`–`9999`, subject to the platform's timestamp range |
+| `%m` | Two-digit month, `01`–`12` |
+| `%d` | Two-digit day, valid for the month and year |
+| `%H` | Two-digit hour, `00`–`23` |
+| `%M` | Two-digit minute, `00`–`59` |
+| `%S` | Two-digit second, `00`–`59` |
+| `%%` | A literal percent sign |
+
+Each format must contain `%Y`, `%m`, and `%d` exactly once. Time fields are optional, default to zero, and cannot repeat. Digits must be ASCII; separators and whitespace match exactly. The entire input must match. Embedded NUL bytes, invalid calendar dates, leap seconds, repeated fields, and unsupported directives raise catchable runtime errors.
+
+```kronos
+import time
+set timestamp to call time.parse_date with "2024-02-29 08:15:00", "%Y-%m-%d %H:%M:%S"
+print timestamp.format_date("%d/%m/%Y %H:%M:%S") # 29/02/2024 08:15:00
+print "2026-09-23".parse_date("%Y-%m-%d").format_date("%Y/%m/%d") # 2026/09/23
+```
+
+Parsing and formatting both use the process's local timezone. Parsing infers daylight-saving time: nonexistent times during a forward clock change are rejected; for repeated times during a backward change, the platform chooses one occurrence. Set the process timezone before starting Kronos when reproducible timestamps matter. Timezone names and offsets in the input (`%Z`, `%z`) are not supported.
+
+The Windows CRT supports timestamps from the Unix epoch through the end of UTC year 3000; timezone offsets can place local boundary dates outside that range. macOS and Linux can support earlier or later dates, subject to their native `time_t` and C library. Unrepresentable dates raise an error. For portable round trips, use dates within the shared range and the numeric directives above. `format_date` still accepts the host's additional `strftime` directives, which can vary by platform and locale.
+
+This replaces the previous POSIX `strptime` behavior: formats such as `%F`, `%y`, month names, variable-width fields, and partial dates are no longer accepted, and invalid dates such as February 30 are rejected instead of normalized. Use `%Y-%m-%d` for an ISO calendar date.
+
+The Windows date VM is covered by a dedicated UCRT64 CI job. The full Windows CLI/REPL build remains separate platform work; the current line editor requires POSIX APIs.
+
 ## System
 
 Import `os` for process and environment access.

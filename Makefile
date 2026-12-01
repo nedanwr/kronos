@@ -135,6 +135,7 @@ clean:
 	rm -f src/core/*.o src/core/*.d src/frontend/*.o src/frontend/*.d
 	rm -f src/compiler/*.o src/compiler/*.d src/vm/*.o src/vm/*.d src/lsp/*.o src/lsp/*.d
 	rm -f $(TEST_OBJ) $(TEST_DEP) $(TEST_TARGET) $(TEST_LSP_OBJ) $(TEST_LSP_TARGET)
+	rm -f tests/unit/kronos_date_tests tests/unit/kronos_date_tests.exe
 	rm -f tests/framework/*.o tests/framework/*.d tests/unit/*.o tests/unit/*.d
 	rm -f tests/lsp/*.o tests/lsp/*.d
 
@@ -151,6 +152,7 @@ TEST_UNIT_SRC = tests/unit/test_tokenizer.c \
                 tests/unit/test_runtime.c \
                 tests/unit/test_compiler.c \
                 tests/unit/test_vm.c \
+                tests/unit/test_date.c \
                 tests/unit/test_gc.c \
                 tests/unit/test_lsp_utils.c \
                 tests/unit/test_main.c
@@ -190,9 +192,21 @@ test-json: $(TARGET)
 test-rfind: $(TARGET)
 	python3 tests/cli/test_rfind.py
 
+.PHONY: test-date
+test-date: $(TARGET)
+	python3 tests/cli/test_date.py
+
 .PHONY: test-exit
 test-exit: $(TARGET)
 	python3 tests/cli/test_exit.py
+
+# Focused VM executable also builds with MinGW without the POSIX REPL/LSP.
+.PHONY: test-date-native
+test-date-native: src/frontend/keywords_hash.c
+	$(CC) $(CFLAGS) $(TEST_OBJ_SRC) tests/framework/test_framework.c \
+		tests/unit/test_main.c tests/unit/test_date.c \
+		-o tests/unit/kronos_date_tests$(EXEEXT) $(LDFLAGS)
+	TZ=UTC0 ./tests/unit/kronos_date_tests$(EXEEXT)
 
 # LSP test sources
 TEST_LSP_SRC = tests/lsp/test_lsp_framework.c tests/lsp/test_lsp_features.c

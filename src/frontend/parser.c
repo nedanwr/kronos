@@ -111,7 +111,7 @@ typedef struct {
 
 // Forward declarations
 static void parser_set_error(Parser *p, const char *message);
-static Token *consume(Parser *p, TokenType expected);
+static Token *consume(Parser *p, KronosTokenType expected);
 
 /**
  * @brief Create a new parser instance
@@ -165,7 +165,7 @@ static void parser_free(Parser *p) {
  * @param type Token type enum value
  * @return Human-readable string name for the token type
  */
-static const char *token_type_name(TokenType type) {
+static const char *token_type_name(KronosTokenType type) {
   switch (type) {
   case TOK_NUMBER:
     return "NUMBER";
@@ -446,7 +446,7 @@ static Token *peek(const Parser *p, int offset) {
  * ignoring. When you need the token's text or other properties, capture the
  * return value.
  */
-static Token *consume(Parser *p, TokenType expected) {
+static Token *consume(Parser *p, KronosTokenType expected) {
   if (p->pos >= p->tokens->count) {
     parser_set_error(p, "Unexpected end of input");
     return NULL;
@@ -1051,7 +1051,7 @@ static ASTNode *parse_value(Parser *p) {
  * @param type Token type to check
  * @return Precedence value (0 if not a binary operator)
  */
-static int get_precedence(TokenType type) {
+static int get_precedence(KronosTokenType type) {
   switch (type) {
   case TOK_OR:
     return 1; // Lowest precedence

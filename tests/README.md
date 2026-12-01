@@ -228,3 +228,17 @@ For performance testing, use the dedicated `benchmarks/` directory (future).
 - [Language Reference](https://kronos.nedanwr.dev/docs/language/variables) - Complete syntax guide
 - [PROJECT.md](../docs/PROJECT.md) - Architecture and implementation details
 - [COVERAGE_ANALYSIS.md](COVERAGE_ANALYSIS.md) - Test coverage analysis
+
+## Date parsing regressions
+
+Run `make test-date` for 670 timeout-protected CLI checks through files and `-e`, covering direct, module-qualified, and method calls. The suite asserts exact timestamps and formatted output, calendar boundaries, invalid formats and arguments, UTC and daylight-saving behavior, and recovery after caught errors. Run `python3 tests/cli/test_date.py --valgrind` for the same checks with every leak kind treated as an error.
+
+`make test-unit` includes date VM tests that check every input/format prefix pair, embedded NULs, ownership cleanup, calendar limits, and repeated exception recovery. `make test-lsp` covers diagnostics and completion while editing date calls and chains.
+
+`make test-date-native` builds and runs just the date VM tests without the POSIX CLI or LSP. On Windows, use MSYS2 UCRT64 with GCC, make, gperf, and Python installed:
+
+```sh
+make test-date-native CC=gcc EXEEXT=.exe LDFLAGS="-lm -pthread"
+```
+
+This target starts with `TZ=UTC0`; the calendar test also checks `EST5EDT` and restores the original timezone afterward. The Windows CI job runs this target. It validates the native compiler/VM and Windows CRT, not a full Windows CLI build.

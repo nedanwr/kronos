@@ -71,6 +71,9 @@ jobs:
           test -f ./kronos
           echo "✓ Kronos binary created"
 
+      - name: Test portable dates through the CLI
+        run: make test-date
+
       - name: Test JSON parsing through the CLI
         run: make test-json
 
@@ -109,6 +112,24 @@ jobs:
           ./kronos examples/variables.kr
           ./kronos examples/functions.kr
           echo "✓ Example files run successfully"
+
+  windows-date-tests:
+    name: Windows Date VM Tests (UCRT64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            gperf
+            python
+            mingw-w64-ucrt-x86_64-gcc
+      - name: Build and run date parsing on the Windows CRT
+        shell: msys2 {0}
+        run: make test-date-native CC=gcc EXEEXT=.exe LDFLAGS="-lm -pthread"
 
   lsp-tests:
     name: LSP Tests

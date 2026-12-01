@@ -77,10 +77,10 @@ typedef enum {
   TOK_NEWLINE,
   TOK_INDENT,
   TOK_EOF,
-} TokenType;
+} KronosTokenType;
 
 typedef struct {
-  TokenType type;
+  KronosTokenType type;
   const char *
       text; // Token text string (nul-terminated).
             //

@@ -1984,6 +1984,73 @@ int builtin_format_date(KronosVM *vm, uint8_t arg_count) {
   return 0;
 }
 
+/* A bounded, locale-independent subset shared by every native platform.
+ * Numeric fields have fixed widths; literals (including whitespace) match
+ * exactly. A complete calendar date is required and time defaults to midnight.
+ */
+static bool parse_numeric_date(const KronosValue *text,
+                               const KronosValue *format, struct tm *parsed) {
+  const char *input = text->as.string.data;
+  const char *pattern = format->as.string.data;
+  size_t input_length = text->as.string.length;
+  size_t pattern_length = format->as.string.length;
+  size_t cursor = 0;
+  unsigned seen = 0;
+  int fields[6] = {0}; /* year, month, day, hour, minute, second */
+  const char *directives = "YmdHMS";
+  for (size_t i = 0; i < pattern_length; i++) {
+    char literal = pattern[i];
+    if (literal == '\0')
+      return false;
+    if (literal == '%') {
+      if (++i == pattern_length || pattern[i] == '\0')
+        return false;
+      if (pattern[i] != '%') {
+        const char *directive = strchr(directives, pattern[i]);
+        if (!directive)
+          return false;
+        size_t field = (size_t)(directive - directives);
+        unsigned bit = 1u << field;
+        size_t width = field == 0 ? 4 : 2;
+        if ((seen & bit) || input_length - cursor < width)
+          return false;
+        for (size_t digit = 0; digit < width; digit++) {
+          unsigned char ch = (unsigned char)input[cursor++];
+          if (ch < '0' || ch > '9')
+            return false;
+          fields[field] = fields[field] * 10 + (ch - '0');
+        }
+        seen |= bit;
+        continue;
+      }
+      literal = '%';
+    }
+    if (cursor == input_length || input[cursor++] != literal)
+      return false;
+  }
+  if (cursor != input_length || (seen & 7u) != 7u)
+    return false;
+  int year = fields[0], month = fields[1], day = fields[2];
+  static const int month_days[] = {31, 28, 31, 30, 31, 30,
+                                  31, 31, 30, 31, 30, 31};
+  if (year == 0 || month < 1 || month > 12 || day < 1 ||
+      fields[3] > 23 || fields[4] > 59 || fields[5] > 59)
+    return false;
+  int days = month_days[month - 1];
+  if (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))
+    days++;
+  if (day > days)
+    return false;
+  parsed->tm_year = year - 1900;
+  parsed->tm_mon = month - 1;
+  parsed->tm_mday = day;
+  parsed->tm_hour = fields[3];
+  parsed->tm_min = fields[4];
+  parsed->tm_sec = fields[5];
+  parsed->tm_isdst = -1;
+  return true;
+}
+
 int builtin_parse_date(KronosVM *vm, uint8_t arg_count) {
   if (arg_count != 2)
     return vm_errorf(vm, KRONOS_ERR_RUNTIME,
@@ -1999,35 +2066,47 @@ int builtin_parse_date(KronosVM *vm, uint8_t arg_count) {
     return vm_error(vm, KRONOS_ERR_RUNTIME,
                     "Function 'parse_date' requires string arguments");
   }
-#ifdef _WIN32
-  value_release(text);
-  value_release(format);
-  return vm_error(vm, KRONOS_ERR_RUNTIME,
-                  "Function 'parse_date' is unavailable on this platform");
-#else
   struct tm parsed = {0};
-  char *end = strptime(text->as.string.data, format->as.string.data, &parsed);
-  if (!end || *end != '\0') {
+  if (!parse_numeric_date(text, format, &parsed)) {
     value_release(text);
     value_release(format);
     return vm_error(vm, KRONOS_ERR_RUNTIME,
-                    "Date does not match the supplied format");
+                    "Invalid date or unsupported date format");
   }
-  parsed.tm_isdst = -1;
+  /* mktime can normalize nonexistent local times and mutate its input. Check
+   * against the requested fields, also allowing a valid timestamp of -1 on
+   * platforms that represent dates before the Unix epoch. */
+  struct tm requested = parsed;
   time_t timestamp_value = mktime(&parsed);
-  if (timestamp_value == (time_t)-1) {
+  struct tm round_trip;
+#ifdef _WIN32
+  bool converted = localtime_s(&round_trip, &timestamp_value) == 0;
+#else
+  bool converted = localtime_r(&timestamp_value, &round_trip) != NULL;
+#endif
+  if (!converted || round_trip.tm_year != requested.tm_year ||
+      round_trip.tm_mon != requested.tm_mon ||
+      round_trip.tm_mday != requested.tm_mday ||
+      round_trip.tm_hour != requested.tm_hour ||
+      round_trip.tm_min != requested.tm_min ||
+      round_trip.tm_sec != requested.tm_sec) {
     value_release(text);
     value_release(format);
-    return vm_error(vm, KRONOS_ERR_RUNTIME, "Date is outside the valid range");
+    return vm_error(vm, KRONOS_ERR_RUNTIME,
+                    "Date is outside the valid range or is not a valid local time");
   }
   KronosValue *result = value_new_number((double)timestamp_value);
+  if (!result) {
+    value_release(text);
+    value_release(format);
+    return vm_error(vm, KRONOS_ERR_INTERNAL, "Failed to allocate result");
+  }
   PUSH_OR_RETURN_WITH_CLEANUP(vm, result, value_release(result);
                               value_release(text); value_release(format););
   value_release(result);
   value_release(text);
   value_release(format);
   return 0;
-#endif
 }
 
 int builtin_sleep(KronosVM *vm, uint8_t arg_count) {

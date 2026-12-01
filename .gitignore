@@ -4,6 +4,8 @@
 kronos
 kronos-lsp
 kronos_unit_tests
+kronos_date_tests
+kronos_date_tests.exe
 kronos_lsp_tests
 *.dSYM/
 
@@ -45,3 +47,6 @@ test_output.txt
 *.txt
 !docs/**/*.txt
 !vscode-extension/node_modules/**/*.txt
+
+# Large benchmark datasets (local only)
+tests/benchmarks/data/

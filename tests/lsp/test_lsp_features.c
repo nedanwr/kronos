@@ -742,6 +742,42 @@ TEST(lsp_exit_requests_and_edit_recovery) {
   free(diag);
 }
 
+TEST(lsp_date_calls_and_edit_recovery) {
+  /* Date validation happens at runtime; invalid payloads remain valid source. */
+  const char *sources[] = {
+      "import time\n"
+      "set a to call parse_date with \"2024-02-29\", \"%Y-%m-%d\"\n"
+      "set b to call time.parse_date with \"2026-09-23\", \"%Y-%m-%d\"\n"
+      "set c to \" 2026-09-23 \".trim().parse_date(\"%Y-%m-%d\").format_date(\"%Y\")\n",
+      "import time\n"
+      "set a to call parse_date with \"2026-02-30\", \"%Y-%m-%d\"\n"
+      "set b to call time.parse_date with \"2026-09\", \"%\"\n"
+      "set c to \"2026-03-08 02:30:00\".parse_date(\"%Y-%m-%d %H:%M:%S\")\n",
+      "import time\n"
+      "set a to call parse_date with \"2026-03-01\", \"%Y-%m-%d\"\n"
+      "set b to call time.parse_date with \"2026-09-23\", \"%Y-%m-%d\"\n"
+      "set c to \"2026-09-23\".parse_date(\"%Y-%m-%d\").format_date(\"%Y\")\n",
+  };
+  for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
+    if (i == 0) {
+      ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", sources[i]));
+    } else {
+      ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", sources[i]));
+    }
+    char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+    ASSERT_PTR_NOT_NULL(diag);
+    ASSERT_TRUE(lsp_is_valid_json(diag));
+    ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+    free(diag);
+    char *completion = lsp_completion(g_ctx, 2, 19);
+    ASSERT_PTR_NOT_NULL(completion);
+    ASSERT_TRUE(lsp_is_valid_json(completion));
+    ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"parse_date\""));
+    ASSERT_TRUE(lsp_response_contains(completion, "\"label\":\"format_date\""));
+    free(completion);
+  }
+}
+
 TEST(lsp_rfind_empty_search_and_edit_recovery) {
   const char *code =
       "import string\n"

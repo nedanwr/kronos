@@ -35,6 +35,9 @@ jobs:
       - name: Check JSON parsing and Unicode cleanup with Valgrind
         run: python3 tests/cli/test_json.py --valgrind
 
+      - name: Check date parsing cleanup with Valgrind
+        run: python3 tests/cli/test_date.py --valgrind
+
       - name: Check CLI exit cleanup with Valgrind
         run: python3 tests/cli/test_exit.py --valgrind
 
