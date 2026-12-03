@@ -175,17 +175,47 @@ TEST(vm_date_calendar_and_local_time_all_call_forms) {
     for (size_t i = 0; ok && i < sizeof(invalid) / sizeof(invalid[0]); i++)
       ok = date_case(bytecode, invalid[i], "%Y-%m-%d", false, 0, 0, NULL);
 #ifdef _WIN32
+    /* The UCRT represents UTC timestamps 0 through _MAX__TIME64_T
+     * (32536799999, 3001-01-19 07:59:59 UTC). */
     if (ok)
       ok = date_case(bytecode, "1969-12-31 23:59:59", "%Y-%m-%d %H:%M:%S",
                      false, 0, 0, NULL);
     if (ok)
-      ok = date_case(bytecode, "3001-01-01", "%Y-%m-%d", false, 0, 0, NULL);
+      ok = date_case(bytecode, "1970-01-01 00:00:00", "%Y-%m-%d %H:%M:%S",
+                     true, 0, 0, "1970-01-01 00:00:00");
+    if (ok)
+      ok = date_case(bytecode, "3001-01-19 07:59:59", "%Y-%m-%d %H:%M:%S",
+                     true, 32536799999.0, 32536799999.0,
+                     "3001-01-19 07:59:59");
+    if (ok)
+      ok = date_case(bytecode, "3001-01-19 08:00:00", "%Y-%m-%d %H:%M:%S",
+                     false, 0, 0, NULL);
 #else
     if (ok)
       ok = date_case(bytecode, "1969-12-31 23:59:59", "%Y-%m-%d %H:%M:%S",
                      true, -1, -1, "1969-12-31 23:59:59");
+    if (ok)
+      ok = date_case(bytecode, "3001-01-19 08:00:00", "%Y-%m-%d %H:%M:%S",
+                     true, 32536800000.0, 32536800000.0,
+                     "3001-01-19 08:00:00");
 #endif
     date_set_zone("EST5EDT");
+#ifdef _WIN32
+    /* The same UTC limits apply to local times, shifted by the zone offset. */
+    if (ok)
+      ok = date_case(bytecode, "1969-12-31 18:59:59", "%Y-%m-%d %H:%M:%S",
+                     false, 0, 0, NULL);
+    if (ok)
+      ok = date_case(bytecode, "1969-12-31 19:00:00", "%Y-%m-%d %H:%M:%S",
+                     true, 0, 0, "1969-12-31 19:00:00");
+    if (ok)
+      ok = date_case(bytecode, "3001-01-19 02:59:59", "%Y-%m-%d %H:%M:%S",
+                     true, 32536799999.0, 32536799999.0,
+                     "3001-01-19 02:59:59");
+    if (ok)
+      ok = date_case(bytecode, "3001-01-19 03:00:00", "%Y-%m-%d %H:%M:%S",
+                     false, 0, 0, NULL);
+#endif
     if (ok)
       ok = date_case(bytecode, "2026-01-15 12:00:00", "%Y-%m-%d %H:%M:%S",
                      true, 1768496400, 1768496400, "2026-01-15 12:00:00");

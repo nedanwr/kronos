@@ -394,12 +394,12 @@ This document outlines the planned features and release schedule for Kronos.
 
 #### Scope
 
-- 🚧 **Core Standard Library Completion (Beta)** - Runtime functions and editor support implemented; Windows-host validation remains in progress
+- ✅ **Core Standard Library Completion (Beta)** - Runtime functions, editor support, and native Windows date validation implemented
   - **Math:** `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `log()`, `log10()`, `exp()`, `cbrt()`
   - **String:** `find()`, `rfind()`, `count()`, `capitalize()`, `title()`
   - **Date/Time:** `now()`, `format_date()`, `parse_date()`, `sleep()`
     - `parse_date()` shares strict numeric formats and local-time validation across native platforms. See the [date API](website/content/docs/api/runtime-functions.mdx) for supported directives, DST behavior, and timestamp limits.
-    - Windows VM tests build with MinGW and pass under Wine; a native UCRT64 CI job is configured, with its Windows-host result still pending. The full Windows CLI/REPL port remains incomplete.
+    - Windows VM tests pass natively in the UCRT64 CI job, including the CRT's timestamp range boundaries. The full Windows CLI/REPL port remains incomplete.
   - **Collections:** `zip()`, `enumerate()`, `any()`, `all()`, `sum()`
   - **System:** `exit()`, `args()`, `env()`
   - **JSON:** `parse_json()`, `to_json()`
