@@ -464,6 +464,31 @@ This document outlines the planned features and release schedule for Kronos.
 
 - **CLI Utilities (Beta)** - `parse_args()` and argument parsing utilities used by tooling
 
+- **Loop-Body Binding Semantics** - Settle how `set` behaves inside loop bodies before the 1.0 spec lock
+  - Today, `set` inside a `for` body fails on the second iteration with "Cannot reassign immutable variable", forcing `let` for per-iteration values
+  - Each iteration should get a fresh scope so immutable per-iteration bindings work as expected
+  - Add integration tests and LSP diagnostics covering the chosen semantics
+
+- **Benchmark Runner (Beta)** - Track performance over time
+
+  ```bash
+  kronos bench
+  kronos bench --compare baseline.json
+  ```
+
+  - Benchmark scripts live in `tests/benchmarks/` with small committed datasets for CI
+  - Large local datasets are supported but not required for CI
+  - Results report wall time, throughput, and peak memory, and flag regressions against a stored baseline
+
+- **Profiler (Beta)** - Per-function and per-builtin timing
+
+  ```bash
+  kronos --profile script.kr
+  ```
+
+  - Reports time and call counts for user functions and built-ins
+  - Provides the data needed for profile-guided optimization in 0.8.0
+
 ---
 
 ### Version 0.8.0: "Concurrency & Ecosystem Beta"
@@ -491,6 +516,33 @@ This document outlines the planned features and release schedule for Kronos.
   - **CSV:** `read_csv()`, `write_csv()`, `parse_csv()`, `to_csv()`
   - **Crypto:** `sha256()`, `sha512()`, `random_bytes()`, `secure_random_int()`
   - **Crypto (legacy/checksum only):** `md5()`, `sha1()` (insecure for password hashing/signatures)
+
+- **Streaming File I/O (Beta)** - Process files larger than memory
+  - File handles: `open_file()`, `read_line()`, `read_chunk()`, `write()`, `close()`
+  - Lazy line iteration: `for line in call open_file with "data.ndjson":` holds one line in memory at a time
+  - Handles are closed automatically when their reference count drops to zero, and explicitly via `close()`
+  - `read_csv()` and newline-delimited JSON parsing build on the same streaming reader
+  - Goal: parse a 36.5 GB newline-delimited JSON file with peak memory bounded by the longest line, not the file size
+
+  ```kronos
+  import json
+  set file to call open_file with "events.ndjson"
+  for line in file:
+      let event to call json.parse_json with line
+  ```
+
+- **Iterator Protocol (Beta)** - One mechanism for anything a `for` loop can consume
+  - File handles, ranges, `enumerate()`, `zip()`, and CSV readers produce values on demand through a shared protocol instead of special cases in the VM
+  - Designed together with Streaming File I/O
+
+- **JSON Parsing Performance** - Raise `json.parse_json` throughput
+  - Current baseline: about 90 MB/s, about 89% of run time when parsing newline-delimited JSON
+  - Reduce allocations per value, including interning repeated object keys
+  - Measured with the benchmark runner
+
+- **Parallel Data Processing Example** - Streaming reader feeding parser workers over channels
+  - Demonstrates concurrency and streaming I/O together
+  - Shipped as a documented example and benchmark
 
 - **Package Manager (Beta)** - Install and manage packages
 
