@@ -342,8 +342,7 @@ print result  # Should print 1
 
 3. **Memory leak checks** (automatic in CI):
 
-   Memory leak detection runs automatically in CI via `.github/workflows/memory-check.yml`.
-   For local testing with valgrind, you can manually run:
+   Memory leak detection runs automatically in CI via `.github/workflows/memory-check.yml`. For local testing with valgrind, you can manually run:
 
    ```bash
    # If you have valgrind installed

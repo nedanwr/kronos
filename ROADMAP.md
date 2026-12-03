@@ -406,21 +406,17 @@ This document outlines the planned features and release schedule for Kronos.
   - **Modules in scope:** `math`, `string`, `os`, `json`, `time`, `collections`, `regex`
   - **Editor support:** Signature help, hover, argument-count and receiver-type diagnostics, inlay hints, and module and method completion cover every built-in in direct, module-qualified, and method calls. Method signatures omit the receiver, and method completion is filtered by the receiver's type when it is known. Unit tests check the editor metadata against the runtime.
 
-- ✅ **Method Chaining (Beta)** - Fluent API support with parser/runtime and
-  LSP hardening (completed)
+- ✅ **Method Chaining (Beta)** - Fluent API support with parser/runtime and LSP hardening (completed)
 
   ```kronos
   set result to text.uppercase().trim().split(" ")
   set processed to list 1, 2, 3.filter(function with x: return x is greater than 2).map(function with x: return x times 2)
   ```
 
-- ✅ **Baseline Optimizations (Beta)** - Safe compile-time optimizations
-  targeted for 1.0 (completed)
+- ✅ **Baseline Optimizations (Beta)** - Safe compile-time optimizations targeted for 1.0 (completed)
   - Dedicated optimization pass framework integrated with bytecode emission
-  - Constant folding for literal arithmetic, comparisons, boolean operations,
-    unary operations, and string concatenation
-  - Dead code elimination after guaranteed `return`, `raise`, `break`, and
-    `continue` terminators across nested statement blocks
+  - Constant folding for literal arithmetic, comparisons, boolean operations, unary operations, and string concatenation
+  - Dead code elimination after guaranteed `return`, `raise`, `break`, and `continue` terminators across nested statement blocks
 
 ---
 
