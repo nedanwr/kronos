@@ -5,6 +5,7 @@
 #include "../../src/frontend/tokenizer.h"
 #include "../../src/vm/vm.h"
 #include "../framework/test_framework.h"
+#include <math.h>
 #include <time.h>
 
 static Bytecode *compile_string(const char *source) {
@@ -234,6 +235,102 @@ TEST(vm_date_calendar_and_local_time_all_call_forms) {
   free(saved_zone);
   ASSERT_TRUE(ok);
 }
+/* Runs format_date in every call form; returns NULL when it raises. */
+static char *format_date_result(const char *source, double stamp, bool *failed) {
+  size_t before = gc_get_object_count();
+  *failed = true;
+  Bytecode *bytecode = compile_string(source);
+  KronosVM *vm = bytecode ? vm_new() : NULL;
+  KronosValue *value = value_new_number(stamp);
+  char *formatted = NULL;
+  if (vm && value && vm_set_global(vm, "stamp", value, false, NULL) == 0) {
+    int status = vm_execute(vm, bytecode);
+    KronosValue *result = vm_get_global(vm, "result");
+    if (status == 0 && result && result->type == VAL_STRING)
+      formatted = strdup(result->as.string.data);
+    else if (status != 0 && vm->last_error_code == KRONOS_ERR_RUNTIME &&
+             vm->last_error_message &&
+             strcmp(vm->last_error_message, "Invalid date value") == 0)
+      *failed = false;
+    if (formatted)
+      *failed = false;
+  }
+  value_release(value);
+  vm_free(vm);
+  bytecode_free(bytecode);
+  if (gc_get_object_count() != before) {
+    free(formatted);
+    *failed = true;
+    return NULL;
+  }
+  return formatted;
+}
+
+TEST(vm_format_date_unrepresentable_and_fractional_timestamps) {
+  const char *zone = getenv("TZ");
+  char *saved_zone = zone ? strdup(zone) : NULL;
+  date_set_zone("UTC0");
+  const char *sources[] = {
+      "set result to call format_date with stamp, \"%Y-%m-%d %H:%M:%S\"\n",
+      "import time\nset result to call time.format_date with stamp, \"%Y-%m-%d %H:%M:%S\"\n",
+      "set result to stamp.format_date(\"%Y-%m-%d %H:%M:%S\")\n",
+  };
+  /* Each would make the time_t conversion undefined without a range check. */
+  const double invalid[] = {
+      NAN, INFINITY, -INFINITY, 1e300, -1e300, 9223372036854775808.0,
+      -9223372036854775808.0,
+      -9223372036854777856.0, 1e17, -1e17,
+  };
+  bool ok = true;
+  for (size_t form = 0; ok && form < sizeof(sources) / sizeof(sources[0]); form++) {
+    bool failed;
+    for (size_t i = 0; ok && i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+      char *formatted = format_date_result(sources[form], invalid[i], &failed);
+      if (failed || formatted)
+        fprintf(stderr, "format_date accepted or mishandled %g\n", invalid[i]);
+      ok = !failed && !formatted;
+      free(formatted);
+    }
+    /* Fractions floor to the second that contains them. */
+    const struct {
+      double stamp;
+      const char *expected;
+    } fractional[] = {
+        {0.0, "1970-01-01 00:00:00"},
+        {0.999, "1970-01-01 00:00:00"},
+        {1.5, "1970-01-01 00:00:01"},
+        {1790151309.75, "2026-09-23 08:15:09"},
+#ifndef _WIN32
+        {-0.5, "1969-12-31 23:59:59"},
+        {-1.0, "1969-12-31 23:59:59"},
+        {-1.5, "1969-12-31 23:59:58"},
+#endif
+    };
+    for (size_t i = 0; ok && i < sizeof(fractional) / sizeof(fractional[0]); i++) {
+      char *formatted = format_date_result(sources[form], fractional[i].stamp,
+                                           &failed);
+      ok = !failed && formatted && strcmp(formatted, fractional[i].expected) == 0;
+      if (!ok)
+        fprintf(stderr, "format_date %.3f gave %s, expected %s\n",
+                fractional[i].stamp, formatted ? formatted : "an error",
+                fractional[i].expected);
+      free(formatted);
+    }
+#ifdef _WIN32
+    /* The UCRT cannot represent any instant before the epoch. */
+    const double before_epoch[] = {-0.5, -1.0};
+    for (size_t i = 0; ok && i < 2; i++) {
+      char *formatted = format_date_result(sources[form], before_epoch[i], &failed);
+      ok = !failed && !formatted;
+      free(formatted);
+    }
+#endif
+  }
+  date_set_zone(saved_zone);
+  free(saved_zone);
+  ASSERT_TRUE(ok);
+}
+
 TEST(vm_date_argument_errors_and_recovery) {
   const char *expressions[] = {
       "call parse_date", "call parse_date with \"2026-01-01\"",

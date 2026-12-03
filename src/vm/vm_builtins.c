@@ -1957,12 +1957,22 @@ int builtin_format_date(KronosVM *vm, uint8_t arg_count) {
     return vm_error(vm, KRONOS_ERR_RUNTIME,
                     "Function 'format_date' requires a number and a string");
   }
-  time_t raw_time = (time_t)timestamp->as.number;
+  /* Converting NaN, infinity, or a value outside time_t to time_t is
+   * undefined, so range-check first. Flooring keeps fractional pre-epoch
+   * timestamps in the second they fall within. time_t is a signed integer on
+   * every supported platform. */
+  const double time_limit = ldexp(1.0, (int)(sizeof(time_t) * CHAR_BIT - 1));
+  double whole_seconds = floor(timestamp->as.number);
+  time_t raw_time = 0;
+  bool representable =
+      whole_seconds >= -time_limit && whole_seconds < time_limit;
+  if (representable)
+    raw_time = (time_t)whole_seconds;
   struct tm local_time;
 #ifdef _WIN32
-  if (localtime_s(&local_time, &raw_time) != 0) {
+  if (!representable || localtime_s(&local_time, &raw_time) != 0) {
 #else
-  if (!localtime_r(&raw_time, &local_time)) {
+  if (!representable || !localtime_r(&raw_time, &local_time)) {
 #endif
     value_release(timestamp);
     value_release(format);

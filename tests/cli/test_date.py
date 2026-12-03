@@ -157,6 +157,35 @@ def main():
             ):
                 run(f"import time\nprint {expression}\n", mode,
                     error="Function 'parse_date' expects 2 arguments")
+            # Non-finite and out-of-range timestamps raise instead of reaching
+            # an undefined time_t conversion; fractions floor to their second.
+            unrepresentable = ("inf", "0 minus inf", "inf minus inf",
+                               "inf divided by inf", "call exp with 700",
+                               "0 minus call exp with 100")
+            fractional = (("0.999", "1970-01-01 00:00:00"),
+                          ("1.5", "1970-01-01 00:00:01"),
+                          ("1790151309.75", "2026-09-23 08:15:09"))
+            if os.name != "nt":
+                fractional += (("0 minus 0.5", "1969-12-31 23:59:59"),
+                               ("0 minus 1.5", "1969-12-31 23:59:58"))
+            for form in ("call format_date with stamp, pattern",
+                         "call time.format_date with stamp, pattern",
+                         "stamp.format_date(pattern)"):
+                prefix = ("import time\nset inf to call exp with 1000\n"
+                          f"set pattern to {json.dumps(FULL)}\n")
+                for value in unrepresentable:
+                    run(prefix + f"set stamp to {value}\nprint {form}\n", mode,
+                        error="Invalid date value")
+                for value, expected in fractional:
+                    run(prefix + f"set stamp to {value}\nprint {form}\n", mode,
+                        expected={expected})
+                recovery = prefix
+                for value in unrepresentable:
+                    recovery += (f"let stamp to {value}\ntry:\n    print {form}\n"
+                                 "catch err:\n    print \"caught\"\n")
+                recovery += f"let stamp to 0\nprint {form}\n"
+                run(recovery, mode, expected={"caught\n" * len(unrepresentable)
+                                              + "1970-01-01 00:00:00"})
     print(f"date CLI: {count} checks passed (file, -e, all three call forms)")
 
 
