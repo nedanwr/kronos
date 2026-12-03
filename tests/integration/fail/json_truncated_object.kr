@@ -1,0 +1,3 @@
+# A missing colon after a key must be a controlled runtime error.
+import json
+print call json.parse_json with "{\"x\""

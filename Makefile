@@ -1,7 +1,6 @@
 CC = gcc
-# Expose POSIX/GNU prototypes such as realpath, strdup, strtok_r, fdopen,
-# fileno, kill, and usleep when building with -std=c11 on Linux.
-FEATURE_CFLAGS = -D_GNU_SOURCE
+# Expose POSIX.1-2008 prototypes consistently under strict C11 builds.
+FEATURE_CFLAGS = -D_POSIX_C_SOURCE=200809L
 CFLAGS = $(FEATURE_CFLAGS) -Wall -Wextra -std=c11 -O2 -g -Iinclude -Isrc -MMD -MP
 LDFLAGS = -lm
 
@@ -20,7 +19,7 @@ COVERAGE_INCLUDE_LSP ?= 0
 # Source files
 CORE_SRC = src/core/runtime.c src/core/gc.c
 FRONTEND_SRC = src/frontend/tokenizer.c src/frontend/keywords_hash.c src/frontend/parser.c
-COMPILER_SRC = src/compiler/compiler.c
+COMPILER_SRC = src/compiler/compiler.c src/compiler/optimizer.c
 VM_SRC = src/vm/vm.c src/vm/vm_builtins.c src/vm/vm_builtins_registry.c
 MAIN_SRC = main.c
 LINENOISE_SRC = linenoise.c
@@ -38,6 +37,7 @@ LSP_OBJ = $(LSP_SRC:.c=.o)
 LSP_SERVER_SRC = src/lsp/lsp_main.c \
                  src/lsp/lsp_messages.c \
                  src/lsp/lsp_utils.c \
+                 src/lsp/lsp_builtins.c \
                  src/lsp/lsp_diagnostics.c \
                  src/lsp/lsp_handlers.c \
                  src/lsp/lsp_completion.c \
@@ -136,6 +136,7 @@ clean:
 	rm -f src/core/*.o src/core/*.d src/frontend/*.o src/frontend/*.d
 	rm -f src/compiler/*.o src/compiler/*.d src/vm/*.o src/vm/*.d src/lsp/*.o src/lsp/*.d
 	rm -f $(TEST_OBJ) $(TEST_DEP) $(TEST_TARGET) $(TEST_LSP_OBJ) $(TEST_LSP_TARGET)
+	rm -f tests/unit/kronos_date_tests tests/unit/kronos_date_tests.exe
 	rm -f tests/framework/*.o tests/framework/*.d tests/unit/*.o tests/unit/*.d
 	rm -f tests/lsp/*.o tests/lsp/*.d
 
@@ -152,8 +153,10 @@ TEST_UNIT_SRC = tests/unit/test_tokenizer.c \
                 tests/unit/test_runtime.c \
                 tests/unit/test_compiler.c \
                 tests/unit/test_vm.c \
+                tests/unit/test_date.c \
                 tests/unit/test_gc.c \
                 tests/unit/test_lsp_utils.c \
+                tests/unit/test_lsp_builtins.c \
                 tests/unit/test_main.c
 
 # Unit test object files
@@ -166,7 +169,7 @@ TEST_TARGET = tests/unit/kronos_unit_tests
 # Object files for unit tests (exclude main.o)
 TEST_OBJ_SRC = $(CORE_SRC) $(FRONTEND_SRC) $(COMPILER_SRC) $(VM_SRC)
 TEST_OBJ_BASE = $(TEST_OBJ_SRC:.c=.o)
-TEST_UNIT_EXTRA_OBJ = src/lsp/lsp_utils.o
+TEST_UNIT_EXTRA_OBJ = src/lsp/lsp_utils.o src/lsp/lsp_builtins.o
 
 # Build unit tests
 $(TEST_TARGET): $(TEST_OBJ_BASE) $(TEST_UNIT_EXTRA_OBJ) $(TEST_OBJ)
@@ -183,6 +186,30 @@ tests/unit/%.o: tests/unit/%.c
 test-unit: $(TEST_TARGET)
 	./$(TEST_TARGET)
 
+.PHONY: test-json
+test-json: $(TARGET)
+	python3 tests/cli/test_json.py
+
+.PHONY: test-rfind
+test-rfind: $(TARGET)
+	python3 tests/cli/test_rfind.py
+
+.PHONY: test-date
+test-date: $(TARGET)
+	python3 tests/cli/test_date.py
+
+.PHONY: test-exit
+test-exit: $(TARGET)
+	python3 tests/cli/test_exit.py
+
+# Focused VM executable also builds with MinGW without the POSIX REPL/LSP.
+.PHONY: test-date-native
+test-date-native: src/frontend/keywords_hash.c
+	$(CC) $(CFLAGS) $(TEST_OBJ_SRC) tests/framework/test_framework.c \
+		tests/unit/test_main.c tests/unit/test_date.c \
+		-o tests/unit/kronos_date_tests$(EXEEXT) $(LDFLAGS)
+	TZ=UTC0 ./tests/unit/kronos_date_tests$(EXEEXT)
+
 # LSP test sources
 TEST_LSP_SRC = tests/lsp/test_lsp_framework.c tests/lsp/test_lsp_features.c
 TEST_LSP_OBJ = $(TEST_LSP_SRC:.c=.o)
@@ -191,6 +218,11 @@ TEST_LSP_TARGET = tests/lsp/kronos_lsp_tests
 # Build LSP tests
 test-lsp: lsp $(TEST_LSP_TARGET)
 	./$(TEST_LSP_TARGET)
+
+# Run kronos-lsp under Valgrind across integration and example files.
+.PHONY: test-lsp-memory
+test-lsp-memory: lsp
+	python3 tests/lsp/test_lsp_valgrind.py
 
 $(TEST_LSP_TARGET): tests/lsp/test_lsp_main.c $(TEST_LSP_OBJ) $(TEST_FRAMEWORK_SRC:.c=.o) $(TEST_OBJ_BASE)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -286,7 +318,7 @@ WASM_SETTINGS = \
 	-s SINGLE_FILE=0 \
 	--no-entry
 
-.PHONY: wasm wasm-clean wasm-debug
+.PHONY: wasm wasm-clean wasm-debug test-wasm
 
 # Build WASM for production
 wasm: $(WASM_TARGET)
@@ -301,9 +333,24 @@ $(WASM_TARGET): $(WASM_SRC)
 wasm-debug: WASM_CFLAGS += -g -s ASSERTIONS=2 -s SAFE_HEAP=1
 wasm-debug: $(WASM_TARGET)
 
+# Build a Node-compatible WASM module and exercise the exported API end to end.
+test-wasm:
+	@mkdir -p tests/wasm/build
+	$(WASM_CC) $(WASM_CFLAGS) $(WASM_SRC) -o tests/wasm/build/kronos.cjs \
+		$(WASM_LDFLAGS) -s WASM=1 -s MODULARIZE=1 \
+		-s EXPORT_NAME="createKronosModule" \
+		-s EXPORTED_FUNCTIONS='["_kronos_wasm_init","_kronos_wasm_run","_kronos_wasm_cleanup","_kronos_wasm_reset"]' \
+		-s EXPORTED_RUNTIME_METHODS='["cwrap"]' \
+		-s ENVIRONMENT='node' -s NO_EXIT_RUNTIME=1 \
+		-s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=134217728 \
+		-s MAXIMUM_MEMORY=1073741824 --no-entry
+	node tests/wasm/test_wasm_reset.cjs
+	rm -rf tests/wasm/build
+
 # Clean WASM build artifacts
 wasm-clean:
 	rm -rf $(WASM_OUT_DIR)
+	rm -rf tests/wasm/build
 
 # Include auto-generated dependency files (if they exist)
 -include $(DEP)

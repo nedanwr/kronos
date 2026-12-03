@@ -1,0 +1,89 @@
+---
+title: Runtime, Time, and JSON
+description: Time, operating-system, and JSON standard-library functions
+---
+
+# Runtime, Time, and JSON
+
+## Time
+
+Import `time` to access date and timing functions.
+
+| Function | Description |
+| --- | --- |
+| `now()` | Current Unix timestamp in seconds |
+| `format_date(timestamp, format)` | Format local time using `strftime` directives |
+| `parse_date(text, format)` | Parse local time and return a Unix timestamp |
+| `sleep(seconds)` | Pause for a non-negative number of seconds |
+
+```kronos
+import time
+set timestamp to call time.now
+set date to call time.format_date with timestamp, "%Y-%m-%d"
+```
+
+### Parsing dates
+
+`parse_date(text, format)` uses the same numeric format rules on macOS, Linux, and Windows:
+
+| Directive | Required input |
+| --- | --- |
+| `%Y` | Four-digit year, `0001`–`9999`, subject to the platform's timestamp range |
+| `%m` | Two-digit month, `01`–`12` |
+| `%d` | Two-digit day, valid for the month and year |
+| `%H` | Two-digit hour, `00`–`23` |
+| `%M` | Two-digit minute, `00`–`59` |
+| `%S` | Two-digit second, `00`–`59` |
+| `%%` | A literal percent sign |
+
+Each format must contain `%Y`, `%m`, and `%d` exactly once. Time fields are optional, default to zero, and cannot repeat. Digits must be ASCII; separators and whitespace match exactly. The entire input must match. Embedded NUL bytes, invalid calendar dates, leap seconds, repeated fields, and unsupported directives raise catchable runtime errors.
+
+```kronos
+import time
+set timestamp to call time.parse_date with "2024-02-29 08:15:00", "%Y-%m-%d %H:%M:%S"
+print timestamp.format_date("%d/%m/%Y %H:%M:%S") # 29/02/2024 08:15:00
+print "2026-09-23".parse_date("%Y-%m-%d").format_date("%Y/%m/%d") # 2026/09/23
+```
+
+Parsing and formatting both use the process's local timezone. Parsing infers daylight-saving time: nonexistent times during a forward clock change are rejected; for repeated times during a backward change, the platform chooses one occurrence. Set the process timezone before starting Kronos when reproducible timestamps matter. Timezone names and offsets in the input (`%Z`, `%z`) are not supported.
+
+The Windows CRT supports timestamps from `1970-01-01 00:00:00` through `3001-01-19 07:59:59` UTC (`0` to `32536799999`). The same limits apply to local times after the timezone offset is applied, so in UTC-5 the earliest accepted local time is `1969-12-31 19:00:00`. macOS and Linux can support earlier or later dates, subject to their native `time_t` and C library. Unrepresentable dates raise an error. For portable round trips, use dates within the shared range and the numeric directives above. `format_date` still accepts the host's additional `strftime` directives, which can vary by platform and locale.
+
+This replaces the previous POSIX `strptime` behavior: formats such as `%F`, `%y`, month names, variable-width fields, and partial dates are no longer accepted, and invalid dates such as February 30 are rejected instead of normalized. Use `%Y-%m-%d` for an ISO calendar date.
+
+The Windows date VM, including these range boundaries, is tested natively in a dedicated UCRT64 CI job. The full Windows CLI/REPL build remains separate platform work; the current line editor requires POSIX APIs.
+
+## System
+
+Import `os` for process and environment access.
+
+| Function | Description |
+| --- | --- |
+| `args()` | List of script paths and process arguments |
+| `env(name)` | Environment value, or `null` when missing |
+| `exit(code)` | Stop execution and request an integer exit code from 0 to 255; defaults to 0 |
+
+`exit` requests a clean interpreter halt and does not terminate embedding host processes directly.
+File execution, `-e`, and `--execute` return the requested process status. Statements after the call and subsequent script files or execution arguments are skipped, including when the requested status is 0. An explicit exit status takes precedence over errors from earlier files or execution arguments.
+
+## JSON
+
+Import `json` to convert between JSON text and Kronos values.
+
+```kronos
+import json
+set data to call json.parse_json with "{\"name\":\"Ada\",\"active\":true}"
+set encoded to call json.to_json with data
+```
+
+JSON objects map to maps, arrays to lists, and JSON strings, numbers, booleans, and null map to their corresponding Kronos values. Serialization requires string map keys and rejects functions, channels, ranges, and non-finite numbers.
+
+JSON strings and object keys accept literal UTF-8 and Unicode escapes. A high surrogate (`\uD800`–`\uDBFF`) must be immediately followed by a low surrogate (`\uDC00`–`\uDFFF`); the pair decodes to one UTF-8 character. Isolated, reversed, malformed, or truncated surrogate escapes raise a catchable `Invalid JSON:` runtime error.
+
+```kronos
+set emoji to call json.parse_json with "\"\\uD83D\\uDE00\""
+print emoji # 😀
+print emoji.to_json().parse_json() is equal "😀" # true
+```
+
+Escaped and literal representations produce equal string values, including in nested arrays and object keys. `to_json` emits these characters as UTF-8, so a parse/serialize/parse round trip preserves their values, but need not preserve the original escape spelling or whitespace. Lists and tuples serialize as JSON arrays; parsing an array produces a list.

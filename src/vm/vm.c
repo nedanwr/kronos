@@ -44,7 +44,6 @@
 #include <dirent.h>
 #include <limits.h>
 #include <math.h>
-#include <regex.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -868,6 +867,10 @@ KronosVM *vm_new(void) {
   vm->last_error_type = NULL;
   vm->last_error_code = KRONOS_OK;
   vm->error_callback = NULL;
+  vm->process_args = NULL;
+  vm->process_arg_count = 0;
+  vm->exit_requested = false;
+  vm->exit_code = 0;
   vm->exception_handler_count = 0;
 
   // Initialize function hash table to all NULL
@@ -935,6 +938,34 @@ KronosVM *vm_new(void) {
   return vm;
 }
 
+int vm_set_args(KronosVM *vm, int argc, char **argv) {
+  if (!vm || argc < 0 || (argc > 0 && !argv))
+    return -(int)KRONOS_ERR_INVALID_ARGUMENT;
+
+  char **copies = NULL;
+  if (argc > 0) {
+    copies = calloc((size_t)argc, sizeof(char *));
+    if (!copies)
+      return -(int)KRONOS_ERR_INTERNAL;
+    for (int i = 0; i < argc; i++) {
+      copies[i] = strdup(argv[i] ? argv[i] : "");
+      if (!copies[i]) {
+        for (int j = 0; j < i; j++)
+          free(copies[j]);
+        free(copies);
+        return -(int)KRONOS_ERR_INTERNAL;
+      }
+    }
+  }
+
+  for (size_t i = 0; i < vm->process_arg_count; i++)
+    free(vm->process_args[i]);
+  free(vm->process_args);
+  vm->process_args = copies;
+  vm->process_arg_count = (size_t)argc;
+  return 0;
+}
+
 /**
  * @brief Free a VM instance and all its resources
  *
@@ -975,6 +1006,11 @@ void vm_free(KronosVM *vm) {
   for (size_t i = 0; i < vm->function_count; i++) {
     function_free(vm->functions[i]);
   }
+
+  for (size_t i = 0; i < vm->process_arg_count; i++) {
+    free(vm->process_args[i]);
+  }
+  free(vm->process_args);
 
   // Release modules
   for (size_t i = 0; i < vm->module_count; i++) {
@@ -3046,6 +3082,13 @@ static int handle_op_call_func(KronosVM *vm) {
   uint8_t arg_count = read_byte(vm);
   uint8_t named_count = read_byte(vm);
 
+  if (named_count > arg_count) {
+    return vm_errorf(vm, KRONOS_ERR_INTERNAL,
+                     "Invalid call bytecode: named argument count %u exceeds "
+                     "argument count %u",
+                     named_count, arg_count);
+  }
+
   // Read named argument info if present
   // named_args: array of (arg_index, param_name) pairs
   struct { uint8_t arg_idx; char *param_name; } *named_args = NULL;
@@ -3056,7 +3099,18 @@ static int handle_op_call_func(KronosVM *vm) {
                       "Failed to allocate named argument info");
     }
     for (uint8_t i = 0; i < named_count; i++) {
-      named_args[i].arg_idx = read_byte(vm);
+      uint8_t arg_idx = read_byte(vm);
+      if (arg_idx >= arg_count) {
+        for (uint8_t j = 0; j < i; j++) {
+          free(named_args[j].param_name);
+        }
+        free(named_args);
+        return vm_errorf(vm, KRONOS_ERR_INTERNAL,
+                         "Invalid call bytecode: named argument index %u is "
+                         "outside argument count %u",
+                         arg_idx, arg_count);
+      }
+      named_args[i].arg_idx = arg_idx;
       KronosValue *pname = read_constant(vm);
       if (!pname || pname->type != VAL_STRING) {
         for (uint8_t j = 0; j < i; j++) {
@@ -3090,6 +3144,7 @@ static int handle_op_call_func(KronosVM *vm) {
 
   // Check for built-in functions first
   const char *func_name = name_val->as.string.data;
+  bool force_builtin = false;
 
   // Check for module.function syntax (e.g., math.sqrt)
   const char *dot = strchr(func_name, '.');
@@ -3107,17 +3162,23 @@ static int handle_op_call_func(KronosVM *vm) {
     const char *actual_func_name = dot + 1;
 
     // Check for built-in modules first
-    if (strcmp(module_name, "math") == 0) {
+    if (strcmp(module_name, "math") == 0 ||
+        strcmp(module_name, "string") == 0 ||
+        strcmp(module_name, "collections") == 0 ||
+        strcmp(module_name, "time") == 0 || strcmp(module_name, "os") == 0 ||
+        strcmp(module_name, "json") == 0) {
       // Math functions are already implemented as built-ins
       // Just route to the built-in function by name
       free(module_name);
       // Continue to built-in function checks below with actual_func_name
       func_name = actual_func_name;
+      force_builtin = true;
     } else if (strcmp(module_name, "regex") == 0) {
       // Regex functions are implemented as built-ins
       free(module_name);
       // Continue to built-in function checks below with actual_func_name
       func_name = actual_func_name;
+      force_builtin = true;
     } else {
       // Check for loaded file-based modules
       Module *mod = vm_get_module(vm, module_name);
@@ -3202,7 +3263,7 @@ static int handle_op_call_func(KronosVM *vm) {
 
   // Try to find built-in function using dispatch table
   BuiltinHandler builtin = vm_find_builtin(func_name);
-  if (builtin) {
+  if (builtin && (force_builtin || !vm_get_function(vm, func_name))) {
     // Named arguments not supported for built-in functions
     if (named_count > 0) {
       FREE_NAMED_ARGS();
@@ -3271,11 +3332,12 @@ static int handle_op_call_func(KronosVM *vm) {
         }
       }
       if (param_idx < 0) {
+        int err = vm_errorf(vm, KRONOS_ERR_RUNTIME,
+                            "Function '%s' has no parameter named '%s'",
+                            func->name, pname);
         free(arg_to_param_map);
         FREE_NAMED_ARGS();
-        return vm_errorf(vm, KRONOS_ERR_RUNTIME,
-                         "Function '%s' has no parameter named '%s'",
-                         func->name, pname);
+        return err;
       }
       arg_to_param_map[arg_idx] = param_idx;
     }
@@ -5643,6 +5705,9 @@ int vm_execute(KronosVM *vm, Bytecode *bytecode) {
   bool handling_exception = false;
 
   while (1) {
+    if (vm->exit_requested)
+      return 0;
+
     // Once a catch block has consumed the error, return to normal execution.
     if (handling_exception && vm->last_error_code == KRONOS_OK) {
       handling_exception = false;

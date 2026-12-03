@@ -394,26 +394,33 @@ This document outlines the planned features and release schedule for Kronos.
 
 #### Scope
 
-- **Core Standard Library Completion (Beta)** - Stabilize the modules required for 1.0 language adoption
+- ✅ **Core Standard Library Completion (Beta)** - Runtime functions, editor support, and native Windows date validation implemented
   - **Math:** `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `log()`, `log10()`, `exp()`, `cbrt()`
   - **String:** `find()`, `rfind()`, `count()`, `capitalize()`, `title()`
   - **Date/Time:** `now()`, `format_date()`, `parse_date()`, `sleep()`
+    - `parse_date()` shares strict numeric formats and local-time validation across native platforms. See the [date API](website/content/docs/api/runtime-functions.mdx) for supported directives, DST behavior, and timestamp limits.
+    - Windows VM tests pass natively in the UCRT64 CI job, including the CRT's timestamp range boundaries. The full Windows CLI/REPL port remains incomplete.
   - **Collections:** `zip()`, `enumerate()`, `any()`, `all()`, `sum()`
   - **System:** `exit()`, `args()`, `env()`
   - **JSON:** `parse_json()`, `to_json()`
   - **Modules in scope:** `math`, `string`, `os`, `json`, `time`, `collections`, `regex`
+  - **Editor support:** Signature help, hover, argument-count and receiver-type diagnostics, inlay hints, and module and method completion cover every built-in in direct, module-qualified, and method calls. Method signatures omit the receiver, and method completion is filtered by the receiver's type when it is known. Unit tests check the editor metadata against the runtime.
 
-- **Method Chaining (Beta)** - Fluent API support with parser/runtime hardening
+- ✅ **Method Chaining (Beta)** - Fluent API support with parser/runtime and
+  LSP hardening (completed)
 
   ```kronos
   set result to text.uppercase().trim().split(" ")
   set processed to list 1, 2, 3.filter(function with x: return x is greater than 2).map(function with x: return x times 2)
   ```
 
-- **Baseline Optimizations (Beta)** - Safe optimizations targeted for 1.0
-  - Bytecode optimization passes
-  - Constant folding
-  - Dead code elimination
+- ✅ **Baseline Optimizations (Beta)** - Safe compile-time optimizations
+  targeted for 1.0 (completed)
+  - Dedicated optimization pass framework integrated with bytecode emission
+  - Constant folding for literal arithmetic, comparisons, boolean operations,
+    unary operations, and string concatenation
+  - Dead code elimination after guaranteed `return`, `raise`, `break`, and
+    `continue` terminators across nested statement blocks
 
 ---
 

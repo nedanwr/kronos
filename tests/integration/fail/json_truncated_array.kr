@@ -1,0 +1,2 @@
+# A missing array separator/terminator must be a controlled runtime error.
+print call parse_json with "[1"

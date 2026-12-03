@@ -1,0 +1,63 @@
+const createKronosModule = require("./build/kronos.cjs");
+
+function assertSuccessful(result, context) {
+  if (result.startsWith("Error:")) {
+    throw new Error(`${context}: ${result}`);
+  }
+}
+
+async function main() {
+  const module = await createKronosModule();
+  const init = module.cwrap("kronos_wasm_init", "number", []);
+  const run = module.cwrap("kronos_wasm_run", "string", ["string"]);
+  const reset = module.cwrap("kronos_wasm_reset", null, []);
+  const cleanup = module.cwrap("kronos_wasm_cleanup", null, []);
+
+  if (init() !== 1) {
+    throw new Error("WASM initialization failed");
+  }
+
+  assertSuccessful(
+    run(
+      "set typed_value to 42 as number\n" +
+        "function saved with x:\n" +
+        "    return x",
+    ),
+    "failed to create pre-reset state",
+  );
+  assertSuccessful(
+    run("set before_reset to call saved with typed_value"),
+    "pre-reset state was unusable",
+  );
+
+  reset();
+
+  let result = run("print typed_value");
+  if (!result.includes("Undefined variable 'typed_value'")) {
+    throw new Error(`global survived reset: ${result}`);
+  }
+
+  result = run("call saved with 1");
+  if (!result.includes("Undefined function 'saved'")) {
+    throw new Error(`function survived reset: ${result}`);
+  }
+
+  assertSuccessful(run("set pi_copy to Pi"), "Pi was not restored by reset");
+
+  for (let i = 0; i < 100; i += 1) {
+    assertSuccessful(
+      run(`set transient_${i} to ${i} as number`),
+      `failed to create state before reset ${i}`,
+    );
+    reset();
+    assertSuccessful(run("set pi_copy to Pi"), `reset ${i} did not restore Pi`);
+  }
+
+  cleanup();
+  console.log("WASM reset E2E passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -278,47 +278,27 @@ void kronos_wasm_cleanup(void) {
 /**
  * @brief Reset the VM state without full cleanup
  *
- * Clears all variables and functions but keeps the VM alive.
- * Useful for running multiple independent programs.
+ * Replaces the VM with a freshly initialized instance while keeping the WASM
+ * runtime active. Useful for running multiple independent programs.
  */
 EMSCRIPTEN_KEEPALIVE
 void kronos_wasm_reset(void) {
+  g_error_buffer[0] = '\0';
+
   if (g_wasm_vm) {
-    // Clear the VM state
-    vm_clear_stack(g_wasm_vm);
-    vm_clear_error(g_wasm_vm);
+    vm_free(g_wasm_vm);
+    g_wasm_vm = vm_new();
 
-    // Clear global variables
-    for (size_t i = 0; i < g_wasm_vm->global_count; i++) {
-      if (g_wasm_vm->globals[i].name) {
-        free(g_wasm_vm->globals[i].name);
-        g_wasm_vm->globals[i].name = NULL;
-      }
-      if (g_wasm_vm->globals[i].value) {
-        value_release(g_wasm_vm->globals[i].value);
-        g_wasm_vm->globals[i].value = NULL;
-      }
+    if (!g_wasm_vm) {
+      snprintf(g_error_buffer, ERROR_BUFFER_SIZE,
+               "Failed to reset VM: could not allocate a fresh VM");
     }
-    g_wasm_vm->global_count = 0;
-
-    // Clear user-defined functions
-    for (size_t i = 0; i < g_wasm_vm->function_count; i++) {
-      if (g_wasm_vm->functions[i]) {
-        function_free(g_wasm_vm->functions[i]);
-        g_wasm_vm->functions[i] = NULL;
-      }
-    }
-    g_wasm_vm->function_count = 0;
-
-    // Clear function hash table
-    for (size_t i = 0; i < FUNCTIONS_MAX; i++) {
-      g_wasm_vm->function_hash[i] = NULL;
-    }
-
-    // Clear output buffer
-    g_output_buffer[0] = '\0';
-    g_output_len = 0;
   }
+
+  g_output_buffer[0] = '\0';
+  g_output_len = 0;
+  g_warning_buffer[0] = '\0';
+  g_warning_len = 0;
 }
 
 /**

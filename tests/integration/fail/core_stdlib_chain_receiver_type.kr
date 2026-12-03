@@ -1,0 +1,3 @@
+# Later chain segments validate the previous result: count returns a number.
+set heading to "banana".count("a").title()
+print heading

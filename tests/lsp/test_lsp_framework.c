@@ -6,6 +6,17 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
+
+void lsp_test_sleep_ms(long milliseconds) {
+  struct timespec remaining = {
+      .tv_sec = milliseconds / 1000,
+      .tv_nsec = (milliseconds % 1000) * 1000000L,
+  };
+
+  while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
+  }
+}
 
 // Helper to create JSON-RPC message
 static char *create_jsonrpc_message(const char *method, const char *params,

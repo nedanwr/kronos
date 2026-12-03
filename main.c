@@ -42,6 +42,7 @@
 #include "src/frontend/parser.h"
 #include "src/frontend/tokenizer.h"
 #include "src/vm/vm.h"
+#include "src/vm/vm_builtins_registry.h"
 #include <getopt.h>
 #include <limits.h>
 #include <signal.h>
@@ -56,7 +57,7 @@
 #define KRONOS_VERSION_MAJOR 0
 #define KRONOS_VERSION_MINOR 4
 #define KRONOS_VERSION_PATCH 0
-#define KRONOS_VERSION_STRING "0.4.5"
+#define KRONOS_VERSION_STRING "0.6.0"
 
 // Global flag for graceful shutdown on signals
 static volatile sig_atomic_t g_signal_received = 0;
@@ -463,9 +464,34 @@ int kronos_run_file(KronosVM *vm, const char *filepath) {
 }
 
 /**
+ * @brief Add `name` as a completion when it extends the word being typed
+ *
+ * The completion is the input line with its final word replaced by `name`.
+ */
+static void add_name_completion(linenoiseCompletions *lc, const char *buf,
+                                size_t prefix_len, size_t word_len,
+                                const char *name) {
+  if (!name || strncmp(buf + prefix_len, name, word_len) != 0) {
+    return;
+  }
+  size_t name_len = strlen(name);
+  char *completion = malloc(prefix_len + name_len + 1);
+  if (!completion) {
+    return;
+  }
+  memcpy(completion, buf, prefix_len);
+  memcpy(completion + prefix_len, name, name_len + 1);
+  linenoiseAddCompletion(lc, completion);
+  free(completion);
+}
+
+/**
  * @brief Tab completion callback for linenoise
  *
- * Provides completions for Kronos keywords, function names, and variable names.
+ * Provides completions for Kronos keywords, built-in functions, function
+ * names, and variable names. The word being completed starts after the last
+ * whitespace, dot, parenthesis, or comma, so method calls (`text.fi`) and
+ * module calls (`math.s`) complete the function name.
  * Only works in TTY mode (interactive terminal).
  */
 static void completion_callback(const char *buf, linenoiseCompletions *lc) {
@@ -480,64 +506,39 @@ static void completion_callback(const char *buf, linenoiseCompletions *lc) {
     return;
   }
 
-  // Find the last word boundary (space, newline, or start of string)
-  const char *word_start = buf;
-  const char *p = buf + strlen(buf);
-  while (p > buf && p[-1] != ' ' && p[-1] != '\n' && p[-1] != '\t') {
-    p--;
+  size_t len = strlen(buf);
+  size_t prefix_len = len;
+  while (prefix_len > 0 && !strchr(" \t\n.(,", buf[prefix_len - 1])) {
+    prefix_len--;
   }
-  word_start = p;
-  size_t word_len = strlen(buf) - (word_start - buf);
+  size_t word_len = len - prefix_len;
+  bool member = prefix_len > 0 && buf[prefix_len - 1] == '.';
 
-  // Complete keywords
-  for (size_t i = 0; kronos_keywords[i] != NULL; i++) {
-    if (strncmp(word_start, kronos_keywords[i], word_len) == 0) {
-      // Build the full line with the completed keyword
-      size_t prefix_len = word_start - buf;
-      size_t keyword_len = strlen(kronos_keywords[i]);
-      char *completion = malloc(prefix_len + keyword_len + 1);
-      if (completion) {
-        memcpy(completion, buf, prefix_len);
-        memcpy(completion + prefix_len, kronos_keywords[i], keyword_len + 1);
-        linenoiseAddCompletion(lc, completion);
-        free(completion);
-      }
+  // Keywords never follow a dot.
+  for (size_t i = 0; !member && kronos_keywords[i] != NULL; i++) {
+    add_name_completion(lc, buf, prefix_len, word_len, kronos_keywords[i]);
+  }
+
+  // User functions shadow built-ins with the same name; list them once.
+  for (size_t i = 0; i < vm_builtin_count(); i++) {
+    const char *name = vm_builtin_name_at(i);
+    if (!vm_get_function(vm, name)) {
+      add_name_completion(lc, buf, prefix_len, word_len, name);
     }
   }
 
-  // Complete function names
   for (size_t i = 0; i < vm->function_count; i++) {
-    if (vm->functions[i] && vm->functions[i]->name) {
-      if (strncmp(word_start, vm->functions[i]->name, word_len) == 0) {
-        // Build the full line with the completed function name
-        size_t prefix_len = word_start - buf;
-        size_t func_name_len = strlen(vm->functions[i]->name);
-        char *completion = malloc(prefix_len + func_name_len + 1);
-        if (completion) {
-          memcpy(completion, buf, prefix_len);
-          memcpy(completion + prefix_len, vm->functions[i]->name, func_name_len + 1);
-          linenoiseAddCompletion(lc, completion);
-          free(completion);
-        }
-      }
+    if (vm->functions[i]) {
+      add_name_completion(lc, buf, prefix_len, word_len,
+                          vm->functions[i]->name);
     }
   }
 
-  // Complete global variable names
+  // After a dot, only variables holding functions can be called as methods.
   for (size_t i = 0; i < vm->global_count; i++) {
-    if (vm->globals[i].name) {
-      if (strncmp(word_start, vm->globals[i].name, word_len) == 0) {
-        // Build the full line with the completed variable name
-        size_t prefix_len = word_start - buf;
-        size_t var_name_len = strlen(vm->globals[i].name);
-        char *completion = malloc(prefix_len + var_name_len + 1);
-        if (completion) {
-          memcpy(completion, buf, prefix_len);
-          memcpy(completion + prefix_len, vm->globals[i].name, var_name_len + 1);
-          linenoiseAddCompletion(lc, completion);
-          free(completion);
-        }
-      }
+    KronosValue *value = vm->globals[i].value;
+    if (!member || (value && value->type == VAL_FUNCTION)) {
+      add_name_completion(lc, buf, prefix_len, word_len, vm->globals[i].name);
     }
   }
 }
@@ -944,6 +945,11 @@ int main(int argc, char **argv) {
         exit_code = 1;
       }
 
+      if (vm->exit_requested) {
+        exit_code = vm->exit_code;
+        break;
+      }
+
       // Check for signal after processing each -e argument
       if (g_signal_received) {
         fprintf(stderr, "\nInterrupted. Cleaning up...\n");
@@ -975,6 +981,12 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  if (vm_set_args(vm, file_count, &argv[optind]) != 0) {
+    print_error("Failed to store process arguments");
+    kronos_vm_free(vm);
+    return 1;
+  }
+
   int exit_code = 0;
   for (int i = optind; i < argc; i++) {
     // Check for signal before processing each file
@@ -995,6 +1007,11 @@ int main(int argc, char **argv) {
       // Convert any non-zero result to standard exit code 1
       // (kronos_run_file should only return 0 or negative, but be defensive)
       exit_code = 1;
+    }
+
+    if (vm->exit_requested) {
+      exit_code = vm->exit_code;
+      break;
     }
 
     // Check for signal after processing each file

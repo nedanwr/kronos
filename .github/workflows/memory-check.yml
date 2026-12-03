@@ -25,6 +25,27 @@ jobs:
       - name: Build Kronos
         run: make clean && make
 
+      - name: Check unit tests and JSON failure cleanup with Valgrind
+        run: |
+          make test-unit
+          valgrind --leak-check=full --show-leak-kinds=all \
+            --errors-for-leak-kinds=all --track-origins=yes --error-exitcode=97 \
+            ./tests/unit/kronos_unit_tests
+
+      - name: Check JSON parsing and Unicode cleanup with Valgrind
+        run: python3 tests/cli/test_json.py --valgrind
+
+      - name: Check date parsing cleanup with Valgrind
+        run: python3 tests/cli/test_date.py --valgrind
+
+      - name: Check CLI exit cleanup with Valgrind
+        run: python3 tests/cli/test_exit.py --valgrind
+
+      - name: Check LSP request handling with Valgrind
+        run: |
+          make lsp
+          python3 tests/lsp/test_lsp_valgrind.py
+
       - name: Run tests with Valgrind
         run: |
           echo "=== Running Valgrind Memory Check ==="

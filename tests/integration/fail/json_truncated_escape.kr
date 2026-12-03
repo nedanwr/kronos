@@ -1,0 +1,2 @@
+# Release already parsed containers when a nested string ends with a backslash.
+print "[{\"x\":[1,2,3]},\"unfinished\\".parse_json()

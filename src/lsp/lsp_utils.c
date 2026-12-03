@@ -1978,60 +1978,6 @@ bool find_assignment_value_position(const char *text, const char *varname,
   return true;
 }
 
-int get_builtin_arg_count(const char *func_name) {
-  // Zero-argument functions
-  if (strcmp(func_name, "rand") == 0) {
-    return 0;
-  }
-
-  // One-argument functions
-  if (strcmp(func_name, "sqrt") == 0 || strcmp(func_name, "abs") == 0 ||
-      strcmp(func_name, "round") == 0 || strcmp(func_name, "floor") == 0 ||
-      strcmp(func_name, "ceil") == 0 || strcmp(func_name, "len") == 0 ||
-      strcmp(func_name, "uppercase") == 0 ||
-      strcmp(func_name, "lowercase") == 0 || strcmp(func_name, "trim") == 0 ||
-      strcmp(func_name, "to_string") == 0 ||
-      strcmp(func_name, "to_number") == 0 ||
-      strcmp(func_name, "to_bool") == 0 || strcmp(func_name, "reverse") == 0 ||
-      strcmp(func_name, "sort") == 0 || strcmp(func_name, "read_file") == 0 ||
-      strcmp(func_name, "read_lines") == 0 ||
-      strcmp(func_name, "file_exists") == 0 ||
-      strcmp(func_name, "list_files") == 0 ||
-      strcmp(func_name, "dirname") == 0 || strcmp(func_name, "basename") == 0) {
-    return 1;
-  }
-
-  // Two-argument functions
-  if (strcmp(func_name, "add") == 0 || strcmp(func_name, "subtract") == 0 ||
-      strcmp(func_name, "multiply") == 0 || strcmp(func_name, "divide") == 0 ||
-      strcmp(func_name, "power") == 0 || strcmp(func_name, "split") == 0 ||
-      strcmp(func_name, "filter") == 0 || strcmp(func_name, "map") == 0 ||
-      strcmp(func_name, "contains") == 0 ||
-      strcmp(func_name, "starts_with") == 0 ||
-      strcmp(func_name, "ends_with") == 0 ||
-      strcmp(func_name, "write_file") == 0 ||
-      strcmp(func_name, "join_path") == 0 || strcmp(func_name, "match") == 0 ||
-      strcmp(func_name, "search") == 0 || strcmp(func_name, "findall") == 0 ||
-      strcmp(func_name, "regex.match") == 0 ||
-      strcmp(func_name, "regex.search") == 0 ||
-      strcmp(func_name, "regex.findall") == 0) {
-    return 2;
-  }
-
-  // Three-argument functions
-  if (strcmp(func_name, "replace") == 0) {
-    return 3;
-  }
-
-  // Variable arguments (min, max, join)
-  if (strcmp(func_name, "min") == 0 || strcmp(func_name, "max") == 0 ||
-      strcmp(func_name, "join") == 0) {
-    return -2; // -2 means variable arguments (at least 1)
-  }
-
-  return -1; // Not a built-in
-}
-
 void find_call_position(const char *text, const char *func_name, size_t *line,
                         size_t *col) {
   *line = 1;
@@ -2964,37 +2910,6 @@ char *get_word_at_position(const char *source, size_t line, size_t character) {
   memcpy(word, word_start, len);
   word[len] = '\0';
   return word;
-}
-
-const char *get_module_description(const char *module_name) {
-  if (strcmp(module_name, "math") == 0) {
-    return "Mathematical functions module\n\n"
-           "Provides mathematical operations and utilities:\n\n"
-           "• `sqrt(number)` - Square root  \n"
-           "• `power(base, exponent)` - Exponentiation  \n"
-           "• `abs(number)` - Absolute value  \n"
-           "• `round(number)` - Round to nearest integer  \n"
-           "• `floor(number)` - Round down  \n"
-           "• `ceil(number)` - Round up  \n"
-           "• `rand()` - Random number between 0.0 and 1.0  \n"
-           "• `min(...)` - Minimum of numbers  \n"
-           "• `max(...)` - Maximum of numbers  \n\n"
-           "**Usage:** `import math` then `call math.sqrt with 16`";
-  }
-  if (strcmp(module_name, "regex") == 0) {
-    return "Regular expressions module\n\n"
-           "Provides pattern matching using POSIX extended regular "
-           "expressions:\n\n"
-           "• `match(string, pattern)` - Returns true if pattern matches "
-           "entire string  \n"
-           "• `search(string, pattern)` - Returns first matched substring or "
-           "null  \n"
-           "• `findall(string, pattern)` - Returns list of all matched "
-           "substrings  \n\n"
-           "**Usage:** `import regex` then `call regex.match with \"hello\", "
-           "\"h.*o\"`";
-  }
-  return NULL;
 }
 
 static bool node_reference_matches_symbol(const ReferenceCountContext *ctx,

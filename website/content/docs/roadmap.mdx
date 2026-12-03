@@ -462,10 +462,12 @@ Stabilize the modules required for 1.0 language adoption.
 | `os` | `exit`, `args`, `env` |
 | `json` | `parse_json`, `to_json` |
 | Stable module set | `math`, `string`, `os`, `json`, `time`, `collections`, `regex` |
+
+Runtime functions and editor support are implemented; Windows-host validation remains in progress. Signature help, hover, argument-count and receiver-type diagnostics, inlay hints, and module and method completion cover direct, module-qualified, and method calls.
 </Accordion>
 
 <Accordion title="Method Chaining (Beta)">
-Parser/runtime hardening for fluent APIs.
+✅ Completed — fluent calls are supported across the parser, runtime, and LSP.
 
 ```kronos
 set result to text.uppercase().trim().split(" ")
@@ -477,9 +479,15 @@ set processed to numbers
 </Accordion>
 
 <Accordion title="Baseline Optimizations (Beta)">
-- Bytecode optimization passes
-- Constant folding
-- Dead code elimination
+✅ Completed — the compiler now applies conservative optimization passes while
+emitting bytecode.
+
+- Folds literal arithmetic, comparisons, boolean and unary operations, and
+  string concatenation into constant-pool values
+- Removes unreachable statements after guaranteed `return`, `raise`, `break`,
+  and `continue` terminators
+- Preserves runtime errors by leaving potentially failing expressions, such as
+  division by zero, unfurled
 </Accordion>
 </Accordions>
 
