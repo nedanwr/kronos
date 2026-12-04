@@ -6,16 +6,22 @@ signature help, and completion at regular cursor positions, including partial
 edits that simulate typing a call. The server is shut down cleanly so Valgrind
 reports every leak kind; any error or leaked block fails the run.
 
-Usage: python3 tests/lsp/test_lsp_valgrind.py [--step N]
+Usage: python3 tests/lsp/test_lsp_valgrind.py [--step N] [--timeout SECONDS]
 Run from the repository root after `make lsp`.
 """
 import argparse
 import glob
 import json
 import os
+import select
 import subprocess
 import sys
 import tempfile
+import time
+
+# Valgrind slows the server heavily, so the limits are generous; they only
+# exist to turn a hung server into a reported failure.
+SHUTDOWN_TIMEOUT = 120
 
 
 def frame(message):
@@ -24,10 +30,13 @@ def frame(message):
 
 
 class Server:
-    def __init__(self, command):
+    def __init__(self, command, timeout):
         self.proc = subprocess.Popen(command, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL)
+        self.fd = self.proc.stdout.fileno()
+        self.buffer = bytearray()
+        self.timeout = timeout
         self.next_id = 0
 
     def send(self, method, params, notify=False):
@@ -39,29 +48,58 @@ class Server:
         self.proc.stdin.flush()
         return self.next_id
 
-    def read(self):
-        header = b""
-        while not header.endswith(b"\r\n\r\n"):
-            byte = self.proc.stdout.read(1)
-            if not byte:
-                raise RuntimeError("kronos-lsp exited unexpectedly")
-            header += byte
-        length = next(int(line.split(b":")[1]) for line in header.split(b"\r\n")
+    def fill(self, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([self.fd], [], [], remaining)[0]:
+            raise TimeoutError
+        chunk = os.read(self.fd, 65536)
+        if not chunk:
+            raise RuntimeError("kronos-lsp exited unexpectedly")
+        self.buffer += chunk
+
+    def read(self, deadline):
+        end = self.buffer.find(b"\r\n\r\n")
+        while end < 0:
+            self.fill(deadline)
+            end = self.buffer.find(b"\r\n\r\n")
+        length = next(int(line.split(b":")[1])
+                      for line in bytes(self.buffer[:end]).split(b"\r\n")
                       if line.lower().startswith(b"content-length"))
-        return json.loads(self.proc.stdout.read(length))
+        start = end + 4
+        while len(self.buffer) < start + length:
+            self.fill(deadline)
+        body = bytes(self.buffer[start:start + length])
+        del self.buffer[:start + length]
+        return json.loads(body)
 
     def request(self, method, params):
         request_id = self.send(method, params)
-        while True:
-            response = self.read()
-            if response.get("id") == request_id:
-                return response
+        deadline = time.monotonic() + self.timeout
+        try:
+            while True:
+                response = self.read(deadline)
+                if response.get("id") == request_id:
+                    return response
+        except TimeoutError:
+            where = ""
+            if "position" in params:
+                where = " at line %d, character %d" % (
+                    params["position"]["line"], params["position"]["character"])
+            raise RuntimeError("kronos-lsp did not answer %s%s within %ds"
+                               % (method, where, self.timeout)) from None
+
+    def stop(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--step", type=int, default=6,
                         help="column interval between queried positions")
+    parser.add_argument("--timeout", type=int, default=120,
+                        help="seconds to wait for each server response")
     args = parser.parse_args()
 
     log = tempfile.NamedTemporaryFile(prefix="kronos-lsp-valgrind-",
@@ -69,7 +107,29 @@ def main():
     server = Server(["valgrind", "--leak-check=full", "--show-leak-kinds=all",
                      "--errors-for-leak-kinds=all", "--track-origins=yes",
                      "--error-exitcode=97", "--log-file=" + log,
-                     "./kronos-lsp"])
+                     "./kronos-lsp"], args.timeout)
+    try:
+        status, requests, files = run(server, args.step)
+    except (RuntimeError, OSError) as error:
+        server.stop()
+        os.unlink(log)
+        print(f"LSP Valgrind: FAILED, {error}")
+        return 1
+
+    with open(log, encoding="utf-8", errors="replace") as handle:
+        report = handle.read()
+    os.unlink(log)
+    clean = (status == 0 and "ERROR SUMMARY: 0 errors" in report and
+             "in use at exit: 0 bytes in 0 blocks" in report)
+    print(f"LSP Valgrind: {requests} requests over {files} files, "
+          f"{'clean' if clean else 'FAILED'}")
+    if not clean:
+        print(report)
+        return 1
+    return 0
+
+
+def run(server, step):
     server.request("initialize", {})
     uri = "file://" + os.path.abspath("tests/integration/pass/lsp_valgrind.kr")
     server.send("textDocument/didOpen", {"textDocument": {
@@ -88,7 +148,7 @@ def main():
             "contentChanges": [{"text": text}]}, True)
         lines = text.split("\n")[:40]
         for line_no, line in enumerate(lines):
-            for column in range(0, len(line) + 1, args.step):
+            for column in range(0, len(line) + 1, step):
                 for method in ("textDocument/hover",
                                "textDocument/signatureHelp",
                                "textDocument/completion"):
@@ -119,19 +179,12 @@ def main():
 
     server.request("shutdown", {})
     server.proc.stdin.close()
-    status = server.proc.wait()
-
-    with open(log, encoding="utf-8", errors="replace") as handle:
-        report = handle.read()
-    os.unlink(log)
-    clean = (status == 0 and "ERROR SUMMARY: 0 errors" in report and
-             "in use at exit: 0 bytes in 0 blocks" in report)
-    print(f"LSP Valgrind: {requests} requests over {len(files)} files, "
-          f"{'clean' if clean else 'FAILED'}")
-    if not clean:
-        print(report)
-        return 1
-    return 0
+    try:
+        status = server.proc.wait(timeout=SHUTDOWN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("kronos-lsp did not exit within %ds of shutdown"
+                           % SHUTDOWN_TIMEOUT) from None
+    return status, requests, len(files)
 
 
 if __name__ == "__main__":
