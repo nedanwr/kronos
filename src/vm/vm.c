@@ -3161,28 +3161,23 @@ static int handle_op_call_func(KronosVM *vm) {
 
     const char *actual_func_name = dot + 1;
 
-    // Check for built-in modules first
-    if (strcmp(module_name, "math") == 0 ||
-        strcmp(module_name, "string") == 0 ||
-        strcmp(module_name, "collections") == 0 ||
-        strcmp(module_name, "time") == 0 || strcmp(module_name, "os") == 0 ||
-        strcmp(module_name, "json") == 0) {
-      // Math functions are already implemented as built-ins
-      // Just route to the built-in function by name
-      free(module_name);
-      // Continue to built-in function checks below with actual_func_name
-      func_name = actual_func_name;
-      force_builtin = true;
-    } else if (strcmp(module_name, "regex") == 0) {
-      // Regex functions are implemented as built-ins
+    // An explicitly imported file module owns its name, even a reserved one;
+    // otherwise built-in module names route to the built-in functions.
+    Module *mod = vm_get_module(vm, module_name);
+    bool is_file_module = mod && mod->is_loaded && mod->module_vm;
+    if (!is_file_module &&
+        (strcmp(module_name, "math") == 0 ||
+         strcmp(module_name, "string") == 0 ||
+         strcmp(module_name, "collections") == 0 ||
+         strcmp(module_name, "time") == 0 || strcmp(module_name, "os") == 0 ||
+         strcmp(module_name, "json") == 0 ||
+         strcmp(module_name, "regex") == 0)) {
       free(module_name);
       // Continue to built-in function checks below with actual_func_name
       func_name = actual_func_name;
       force_builtin = true;
     } else {
-      // Check for loaded file-based modules
-      Module *mod = vm_get_module(vm, module_name);
-      if (mod && mod->is_loaded && mod->module_vm) {
+      if (is_file_module) {
         // Look up function in module's VM
         Function *mod_func = vm_get_function(mod->module_vm, actual_func_name);
 
