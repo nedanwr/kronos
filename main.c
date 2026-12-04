@@ -746,15 +746,20 @@ static KronosValue *kronos_run_expression(KronosVM *vm, const char *source) {
  * complete statement is formed, then executes it.
  * Automatically prints expression results (like Python's interactive shell).
  * Type 'exit' to quit the REPL.
+ *
+ * @return Process exit status: the status requested by `exit`, 130 after
+ *         SIGINT, or 1 if the VM cannot be created; otherwise 0
  */
-void kronos_repl(void) {
+int kronos_repl(void) {
   printf("Kronos REPL - Type 'exit' or 'quit' to quit (or Ctrl+C)\n");
 
   KronosVM *vm = kronos_vm_new();
   if (!vm) {
     print_error("Failed to create VM");
-    return;
+    return 1;
   }
+
+  int exit_code = 0;
 
   // Store VM pointer for signal handler cleanup and completion callback
   g_repl_vm = vm;
@@ -775,6 +780,7 @@ void kronos_repl(void) {
     // Check for signal
     if (g_signal_received) {
       fprintf(stderr, "\nInterrupted. Exiting...\n");
+      exit_code = 130; // Standard exit code for SIGINT
       break;
     }
 
@@ -789,6 +795,7 @@ void kronos_repl(void) {
     if (g_signal_received) {
       free(input);
       fprintf(stderr, "\nInterrupted. Exiting...\n");
+      exit_code = 130; // Standard exit code for SIGINT
       break;
     }
 
@@ -822,6 +829,12 @@ void kronos_repl(void) {
     }
 
     free(input);
+
+    // os.exit ends the session: stop reading and report the requested status
+    if (vm->exit_requested) {
+      exit_code = vm->exit_code;
+      break;
+    }
   }
 
   // Save history before exiting (only if we're in TTY mode)
@@ -831,6 +844,7 @@ void kronos_repl(void) {
 
   g_repl_vm = NULL;
   kronos_vm_free(vm);
+  return exit_code;
 }
 
 /**
@@ -973,8 +987,7 @@ int main(int argc, char **argv) {
 
   if (file_count == 0) {
     // REPL mode: start interactive interpreter
-    kronos_repl();
-    return 0;
+    return kronos_repl();
   }
 
   // File execution mode: execute each specified file

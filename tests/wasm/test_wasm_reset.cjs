@@ -53,6 +53,20 @@ async function main() {
     assertSuccessful(run("set pi_copy to Pi"), `reset ${i} did not restore Pi`);
   }
 
+  // exit ends the session: later runs fail until reset clears it.
+  assertSuccessful(
+    run("import os\ncall os.exit with 7"),
+    "exit was not a successful run",
+  );
+  for (const source of ['print "later"', "set to"]) {
+    result = run(source);
+    if (!result.startsWith("Error:") || !result.includes("status 7")) {
+      throw new Error(`run after exit was accepted: ${result}`);
+    }
+  }
+  reset();
+  assertSuccessful(run("set pi_copy to Pi"), "reset did not clear exit");
+
   cleanup();
   console.log("WASM reset E2E passed");
 }

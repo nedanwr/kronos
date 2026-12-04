@@ -104,7 +104,22 @@ def main():
             check(mode, ["import os\ncall os.exit with 0, 7\n"],
                   1, "", "Function 'exit' expects at most 1 argument")
 
-    print(f"exit CLI: {count} checks passed (file, -e, --execute)")
+        # The REPL stops reading submissions after exit and reports its status.
+        banner = "Kronos REPL - Type 'exit' or 'quit' to quit (or Ctrl+C)\n"
+        for status in (0, 7, 255):
+            for later in ('print "later"', "set to"):
+                submissions = ['print "before"', "import os",
+                               f"call os.exit with {status}", later]
+                result = subprocess.run([str(BINARY)], cwd=ROOT, text=True,
+                                        input="\n\n".join(submissions) + "\n\n",
+                                        capture_output=True, timeout=5)
+                context = (submissions, result)
+                assert result.returncode == status, context
+                assert result.stdout == banner + "before\n", context
+                assert "TO" not in result.stderr, context
+                count += 1
+
+    print(f"exit CLI: {count} checks passed (file, -e, --execute, REPL)")
 
 
 if __name__ == "__main__":

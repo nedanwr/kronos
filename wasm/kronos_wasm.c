@@ -151,6 +151,18 @@ const char *kronos_wasm_run(const char *source) {
     return g_error_buffer;
   }
 
+  // An earlier exit ended this session; reject input until reset replaces the
+  // VM, instead of silently returning empty output.
+  if (g_wasm_vm->exit_requested) {
+    g_output_buffer[0] = '\0';
+    g_output_len = 0;
+    snprintf(g_error_buffer, ERROR_BUFFER_SIZE,
+             "Error: Program exited with status %d; call kronos_wasm_reset() "
+             "to run more code.",
+             g_wasm_vm->exit_code);
+    return g_error_buffer;
+  }
+
   // Clear output buffer for new execution
   g_output_buffer[0] = '\0';
   g_output_len = 0;

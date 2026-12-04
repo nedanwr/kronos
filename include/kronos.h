@@ -110,11 +110,15 @@ int kronos_run_string(KronosVM *vm, const char *source);
  * Start an interactive Read-Eval-Print Loop (REPL).
  *
  * Reads lines from stdin, executes them, and continues until "exit" is entered
- * or EOF is reached. Creates its own VM instance internally.
+ * or EOF is reached, or until a program calls `exit`. Creates its own VM
+ * instance internally.
  *
  * Thread-safety: NOT thread-safe. Should only be called from main thread.
+ *
+ * @return The status requested by `exit`, 130 after SIGINT, 1 if the VM
+ *         cannot be created, otherwise 0
  */
-void kronos_repl(void);
+int kronos_repl(void);
 
 #ifdef __cplusplus
 }
