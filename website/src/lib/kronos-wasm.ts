@@ -11,7 +11,7 @@ interface KronosWasmModule {
   _kronos_wasm_init: () => number;
   _kronos_wasm_run: (sourcePtr: number) => number;
   _kronos_wasm_cleanup: () => void;
-  _kronos_wasm_reset: () => void;
+  _kronos_wasm_reset: () => number;
   _kronos_wasm_get_error: () => number;
   _kronos_wasm_get_warnings: () => number;
   _kronos_wasm_version: () => number;
@@ -186,8 +186,17 @@ export class KronosRuntime {
     // Clear output buffer
     this.outputBuffer = [];
 
-    // Reset VM state before each run to clear variables from previous executions
-    this.module._kronos_wasm_reset();
+    // Reset VM state before each run to clear variables from previous executions.
+    // On failure, stop here; the next run retries the reset with a fresh VM.
+    if (this.module._kronos_wasm_reset() !== 1) {
+      return {
+        success: false,
+        output: "",
+        error:
+          this.module.UTF8ToString(this.module._kronos_wasm_get_error()) ||
+          "Failed to reset Kronos runtime",
+      };
+    }
 
     try {
       // Allocate memory for the source string
@@ -250,11 +259,12 @@ export class KronosRuntime {
   /**
    * Reset the runtime state (clear variables and functions)
    */
-  reset(): void {
-    if (this.module && this.initialized) {
-      this.module._kronos_wasm_reset();
-    }
+  reset(): boolean {
     this.outputBuffer = [];
+    if (this.module && this.initialized) {
+      return this.module._kronos_wasm_reset() === 1;
+    }
+    return false;
   }
 
   /**

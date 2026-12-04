@@ -10,7 +10,12 @@ async function main() {
   const module = await createKronosModule();
   const init = module.cwrap("kronos_wasm_init", "number", []);
   const run = module.cwrap("kronos_wasm_run", "string", ["string"]);
-  const reset = module.cwrap("kronos_wasm_reset", null, []);
+  const resetRaw = module.cwrap("kronos_wasm_reset", "number", []);
+  const reset = () => {
+    if (resetRaw() !== 1) {
+      throw new Error("WASM reset reported failure");
+    }
+  };
   const cleanup = module.cwrap("kronos_wasm_cleanup", null, []);
 
   if (init() !== 1) {
