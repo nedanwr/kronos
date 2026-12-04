@@ -1838,8 +1838,11 @@ int builtin_zip(KronosVM *vm, uint8_t arg_count) {
       free(lists);
       return vm_propagate_error(vm, KRONOS_ERR_RUNTIME);
     }
+  }
+  // Validate only after every operand is popped so none stay on the stack.
+  for (size_t i = 0; i < arg_count; i++) {
     if (lists[i]->type != VAL_LIST) {
-      for (int j = i; j < arg_count; j++)
+      for (size_t j = 0; j < arg_count; j++)
         value_release(lists[j]);
       free(lists);
       return vm_error(vm, KRONOS_ERR_RUNTIME,
