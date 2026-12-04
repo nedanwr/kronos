@@ -30,7 +30,10 @@
  * pipeline: tokenization -> parsing -> compilation -> execution.
  */
 
-#define _POSIX_C_SOURCE 200809L
+// realpath() is an XSI extension; POSIX.1-2008 alone does not declare it in
+// glibc unless _FORTIFY_SOURCE happens to pull in bits/stdlib.h (optimized
+// builds only), which is why -O0 coverage builds failed.
+#define _XOPEN_SOURCE 700
 #include "include/kronos.h"
 // linenoise - Line editing library for REPL (BSD License)
 // Copyright (c) 2010-2023, Salvatore Sanfilippo <antirez at gmail dot com>
