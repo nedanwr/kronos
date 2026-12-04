@@ -1390,25 +1390,62 @@ static size_t core_stdlib_line(size_t i, size_t form, char *out, size_t size) {
                  prefix ? prefix : "", prefix ? "." : "", c->name,
                  c->args ? " with " : "", c->args ? c->args : "");
   }
-  return n > 0 ? (size_t)n : 0;
+  if (n < 0 || (size_t)n >= size) {
+    // Error or truncation: hand back an empty line so the test fails loudly.
+    if (size > 0) {
+      out[0] = '\0';
+    }
+    return 0;
+  }
+  return (size_t)n;
+}
+
+/* Append `line` plus a newline to the growable buffer `*doc`. */
+static bool core_stdlib_append(char **doc, size_t *len, size_t *capacity,
+                               const char *line) {
+  size_t n = strlen(line);
+  size_t needed = *len + n + 2; // Line, newline, terminator.
+  if (needed > *capacity) {
+    size_t grown = *capacity * 2;
+    if (grown < needed) {
+      grown = needed;
+    }
+    char *resized = realloc(*doc, grown);
+    if (!resized) {
+      return false;
+    }
+    *doc = resized;
+    *capacity = grown;
+  }
+  memcpy(*doc + *len, line, n);
+  *len += n;
+  (*doc)[(*len)++] = '\n';
+  (*doc)[*len] = '\0';
+  return true;
 }
 
 static char *core_stdlib_document(void) {
   size_t capacity = 16384;
+  size_t len = 0;
   char *doc = malloc(capacity);
   if (!doc) {
     return NULL;
   }
-  size_t len = 0;
+  doc[0] = '\0';
   for (size_t i = 0; i < CORE_STDLIB_PREAMBLE_LINES; i++) {
-    len += (size_t)snprintf(doc + len, capacity - len, "%s\n",
-                            CORE_STDLIB_PREAMBLE[i]);
+    if (!core_stdlib_append(&doc, &len, &capacity, CORE_STDLIB_PREAMBLE[i])) {
+      free(doc);
+      return NULL;
+    }
   }
   for (size_t i = 0; i < CORE_STDLIB_COUNT; i++) {
     for (size_t form = 0; form < 3; form++) {
       char line[256];
       core_stdlib_line(i, form, line, sizeof(line));
-      len += (size_t)snprintf(doc + len, capacity - len, "%s\n", line);
+      if (!core_stdlib_append(&doc, &len, &capacity, line)) {
+        free(doc);
+        return NULL;
+      }
     }
   }
   return doc;
