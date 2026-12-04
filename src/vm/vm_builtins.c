@@ -1706,15 +1706,23 @@ int builtin_count(KronosVM *vm, uint8_t arg_count) {
   if (status != 0)
     return status;
   size_t count = 0;
-  if (needle->as.string.length > 0) {
-    const char *cursor = text->as.string.data;
-    const char *match;
-    while ((match = strstr(cursor, needle->as.string.data)) != NULL) {
-      count++;
-      cursor = match + needle->as.string.length;
+  size_t text_length = text->as.string.length;
+  size_t needle_length = needle->as.string.length;
+  if (needle_length == 0) {
+    count = text_length + 1;
+  } else if (needle_length <= text_length) {
+    // Use stored lengths so embedded NUL bytes remain ordinary string bytes.
+    size_t last = text_length - needle_length;
+    size_t offset = 0;
+    while (offset <= last) {
+      if (memcmp(text->as.string.data + offset, needle->as.string.data,
+                 needle_length) == 0) {
+        count++;
+        offset += needle_length;
+      } else {
+        offset++;
+      }
     }
-  } else {
-    count = text->as.string.length + 1;
   }
   KronosValue *result = value_new_number((double)count);
   PUSH_OR_RETURN_WITH_CLEANUP(vm, result, value_release(result);
