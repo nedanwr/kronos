@@ -2146,6 +2146,13 @@ int builtin_sleep(KronosVM *vm, uint8_t arg_count) {
   }
   double integral;
   double fractional = modf(duration->as.number, &integral);
+  // Casting a double outside time_t is undefined; time_t is signed on every
+  // supported platform and the duration is already non-negative.
+  if (integral >= ldexp(1.0, (int)(sizeof(time_t) * CHAR_BIT - 1))) {
+    value_release(duration);
+    return vm_error(vm, KRONOS_ERR_RUNTIME,
+                    "Function 'sleep' duration is too large");
+  }
   struct timespec requested = {(time_t)integral,
                                (long)(fractional * 1000000000.0)};
   while (nanosleep(&requested, &requested) != 0 && errno == EINTR) {

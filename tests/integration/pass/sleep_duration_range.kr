@@ -1,0 +1,12 @@
+call sleep with 0
+call sleep with 0.001
+set huge to call power with 10, 300
+let caught to 0
+try:
+    call sleep with huge
+catch err:
+    if err.contains("too large"):
+        let caught to caught plus 1
+if caught is not equal 1:
+    raise "Durations outside time_t must be rejected"
+print "sleep range passed"
