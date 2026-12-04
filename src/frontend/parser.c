@@ -5181,6 +5181,29 @@ static ASTNode *parse_return(Parser *p, int indent) {
 }
 
 /**
+ * @brief Consume an import's module name
+ *
+ * Module names are single identifiers. Dotted names (`import a.b`) are
+ * rejected explicitly because qualified calls resolve the module at the first
+ * dot, so such a module could never be called.
+ *
+ * @param p Parser state
+ * @return Newly allocated module name, or NULL on error
+ */
+static char *import_parse_module_name(Parser *p) {
+  Token *module_tok = consume(p, TOK_NAME);
+  if (!module_tok) {
+    return NULL;
+  }
+  if (peek(p, 0) && peek(p, 0)->type == TOK_DOT) {
+    parser_set_error(p, "Dotted module names are not supported; use a single "
+                        "identifier such as 'import name from \"path.kr\"'");
+    return NULL;
+  }
+  return strdup(module_tok->text);
+}
+
+/**
  * @brief Parse an import statement
  *
  * Supports multiple import syntaxes:
@@ -5209,11 +5232,7 @@ static ASTNode *parse_import(Parser *p, int indent) {
     // Parse: from module_name import func1, func2
     consume(p, TOK_FROM);
 
-    Token *module_tok = consume(p, TOK_NAME);
-    if (!module_tok) {
-      return NULL;
-    }
-    module_name = strdup(module_tok->text);
+    module_name = import_parse_module_name(p);
     if (!module_name) {
       return NULL;
     }
@@ -5285,11 +5304,7 @@ static ASTNode *parse_import(Parser *p, int indent) {
     // Parse: import module_name [from "file.kr"]
     consume(p, TOK_IMPORT);
 
-    Token *module_tok = consume(p, TOK_NAME);
-    if (!module_tok) {
-      return NULL;
-    }
-    module_name = strdup(module_tok->text);
+    module_name = import_parse_module_name(p);
     if (!module_name) {
       return NULL;
     }
