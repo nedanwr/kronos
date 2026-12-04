@@ -55,12 +55,26 @@ TEST(lsp_builtins_metadata_is_well_formed) {
 static bool run_with_null_args(const char *name, size_t arg_count,
                                char *error, size_t error_size) {
   char source[256];
-  int pos = snprintf(source, sizeof(source), "set result to call %s", name);
-  for (size_t i = 0; i < arg_count; i++) {
-    pos += snprintf(source + pos, sizeof(source) - (size_t)pos, "%s null",
-                    i == 0 ? " with" : ",");
+  size_t pos = 0;
+  int n = snprintf(source, sizeof(source), "set result to call %s", name);
+  // Each append fails the run on error or truncation instead of letting
+  // `pos` run past the buffer.
+  if (n < 0 || (size_t)n >= sizeof(source)) {
+    return false;
   }
-  snprintf(source + pos, sizeof(source) - (size_t)pos, "\n");
+  pos = (size_t)n;
+  for (size_t i = 0; i < arg_count; i++) {
+    n = snprintf(source + pos, sizeof(source) - pos, "%s null",
+                 i == 0 ? " with" : ",");
+    if (n < 0 || (size_t)n >= sizeof(source) - pos) {
+      return false;
+    }
+    pos += (size_t)n;
+  }
+  n = snprintf(source + pos, sizeof(source) - pos, "\n");
+  if (n < 0 || (size_t)n >= sizeof(source) - pos) {
+    return false;
+  }
 
   error[0] = '\0';
   TokenizeError *tok_err = NULL;
