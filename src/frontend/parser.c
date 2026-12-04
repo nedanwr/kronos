@@ -1887,6 +1887,29 @@ static ASTNode *parse_fstring(Parser *p) {
 }
 
 /**
+ * @brief Find the indentation level of the statement containing the current
+ * position
+ *
+ * Scans back to the nearest line-start INDENT token, skipping lines that are
+ * themselves method-chain continuations (INDENT followed by '.').
+ *
+ * @param p Parser state
+ * @return Indentation level, or -1 if no line-start INDENT precedes pos
+ */
+static int statement_indent_level(const Parser *p) {
+  size_t i = p->pos;
+  while (i-- > 0) {
+    const Token *tok = &p->tokens->tokens[i];
+    if (tok->type == TOK_INDENT &&
+        !(i + 1 < p->tokens->count &&
+          p->tokens->tokens[i + 1].type == TOK_DOT)) {
+      return tok->indent_level;
+    }
+  }
+  return -1;
+}
+
+/**
  * @brief Parse a primary expression with postfix operations
  *
  * Parses values, then handles postfix operations:
@@ -1913,15 +1936,15 @@ static ASTNode *parse_primary(Parser *p) {
     //   value
     //       .trim()
     if (tok->type == TOK_NEWLINE) {
-      size_t offset = 1;
-      Token *next = peek(p, offset);
-      if (next && next->type == TOK_INDENT) {
-        next = peek(p, ++offset);
-      }
-      if (next && next->type == TOK_DOT) {
-        while (offset-- > 0) {
-          consume_any(p);
-        }
+      // The dot line must be indented beyond the statement that owns the
+      // chain; a dot at the same or a shallower level is not a continuation.
+      Token *indent_tok = peek(p, 1);
+      Token *next = peek(p, 2);
+      if (indent_tok && indent_tok->type == TOK_INDENT && next &&
+          next->type == TOK_DOT &&
+          indent_tok->indent_level > statement_indent_level(p)) {
+        consume_any(p); // newline
+        consume_any(p); // indent
         tok = peek(p, 0);
       }
     }
