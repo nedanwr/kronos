@@ -112,9 +112,15 @@ KronosValue *optimizer_fold_constant(const ASTNode *node) {
 }
 
 bool optimizer_block_terminates(ASTNode *const *statements, size_t count) {
-  size_t reachable = optimizer_reachable_count(statements, count);
-  return reachable > 0 &&
-         optimizer_statement_terminates(statements[reachable - 1]);
+  if (!statements) {
+    return false;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (optimizer_statement_terminates(statements[i])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool optimizer_statement_terminates(const ASTNode *node) {
