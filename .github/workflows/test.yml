@@ -2,15 +2,22 @@ name: Kronos CI
 permissions:
   contents: read
 
+# - push to develop: every update to the working branch (direct pushes and merged PRs)
+# - PRs into develop: feature/fix/etc. branches
+# - PRs into main: develop -> main release PRs
 on:
   push:
-    branches: [main, develop]
+    branches: [develop]
   pull_request:
-    branches: [main, develop]
+    branches: [develop, main]
 
 jobs:
   unit-tests:
     name: Unit Tests
+    # New commits on an open develop -> main PR are already covered by the push run
+    # for the same SHA (it shows on the PR), so skip the duplicate synchronize run.
+    if: &skip_duplicate_release_pr_runs >-
+      github.event_name != 'pull_request' || github.event.action != 'synchronize' || github.event.pull_request.base.ref != 'main' || github.event.pull_request.head.ref != 'develop' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -41,6 +48,7 @@ jobs:
 
   integration-tests:
     name: Integration Tests
+    if: *skip_duplicate_release_pr_runs
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -115,6 +123,7 @@ jobs:
 
   windows-date-tests:
     name: Windows Date VM Tests (UCRT64)
+    if: *skip_duplicate_release_pr_runs
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -133,6 +142,7 @@ jobs:
 
   lsp-tests:
     name: LSP Tests
+    if: *skip_duplicate_release_pr_runs
     runs-on: ubuntu-latest
 
     steps:
@@ -153,6 +163,7 @@ jobs:
 
   coverage-report:
     name: Coverage Report (Optional)
+    if: *skip_duplicate_release_pr_runs
     runs-on: ubuntu-latest
     continue-on-error: true
 
@@ -181,6 +192,7 @@ jobs:
 
   lint-and-format:
     name: Code Quality
+    if: *skip_duplicate_release_pr_runs
     runs-on: ubuntu-latest
 
     steps:
@@ -208,6 +220,7 @@ jobs:
 
   documentation:
     name: Documentation Check
+    if: *skip_duplicate_release_pr_runs
     runs-on: ubuntu-latest
 
     steps:
