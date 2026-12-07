@@ -3144,7 +3144,7 @@ static int handle_op_call_func(KronosVM *vm) {
 
   // Check for built-in functions first
   const char *func_name = name_val->as.string.data;
-  bool force_builtin = false;
+  BuiltinHandler module_builtin = NULL;
 
   // Check for module.function syntax (e.g., math.sqrt)
   const char *dot = strchr(func_name, '.');
@@ -3172,10 +3172,19 @@ static int handle_op_call_func(KronosVM *vm) {
          strcmp(module_name, "time") == 0 || strcmp(module_name, "os") == 0 ||
          strcmp(module_name, "json") == 0 ||
          strcmp(module_name, "regex") == 0)) {
+      // Resolve the member within the named module, never the global table,
+      // so json.sin is rejected while math.sin is allowed.
+      module_builtin = vm_find_module_builtin(module_name, actual_func_name);
+      if (!module_builtin) {
+        int err = vm_errorf(vm, KRONOS_ERR_NOT_FOUND,
+                            "Function '%s' not found in module '%s'",
+                            actual_func_name, module_name);
+        free(module_name);
+        FREE_NAMED_ARGS();
+        return err;
+      }
       free(module_name);
-      // Continue to built-in function checks below with actual_func_name
       func_name = actual_func_name;
-      force_builtin = true;
     } else {
       if (is_file_module) {
         // Look up function in module's VM
@@ -3257,8 +3266,9 @@ static int handle_op_call_func(KronosVM *vm) {
   }
 
   // Try to find built-in function using dispatch table
-  BuiltinHandler builtin = vm_find_builtin(func_name);
-  if (builtin && (force_builtin || !vm_get_function(vm, func_name))) {
+  BuiltinHandler builtin =
+      module_builtin ? module_builtin : vm_find_builtin(func_name);
+  if (builtin && (module_builtin || !vm_get_function(vm, func_name))) {
     // Named arguments not supported for built-in functions
     if (named_count > 0) {
       FREE_NAMED_ARGS();

@@ -17,6 +17,10 @@ TEST(lsp_builtins_match_vm_registry) {
     const LspBuiltin *builtin = lsp_builtin_at(i);
     ASSERT_PTR_NOT_NULL(builtin);
     ASSERT_STR_EQ(builtin->name, vm_builtin_name_at(i));
+    const char *vm_module = vm_builtin_module_at(i);
+    ASSERT_TRUE((builtin->module == NULL) == (vm_module == NULL));
+    if (builtin->module)
+      ASSERT_STR_EQ(builtin->module, vm_module);
     ASSERT_PTR_NOT_NULL(vm_find_builtin(builtin->name));
     ASSERT_TRUE(lsp_builtin_find(builtin->name) == builtin);
     if (i > 0) {
