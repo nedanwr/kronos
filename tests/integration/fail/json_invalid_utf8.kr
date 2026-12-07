@@ -1,2 +1,5 @@
 # A truncated raw UTF-8 sequence must be rejected by parse_json.
-print call parse_json with "\"â‚\""
+# Indexing is byte-based, so this is the lone lead byte 0xE2. Building it at
+# runtime keeps this source file valid UTF-8 for the encoding check.
+set lead to "â‚¬" at 0
+print call parse_json with f"\"{lead}\""
