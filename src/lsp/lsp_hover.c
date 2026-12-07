@@ -172,34 +172,23 @@ static void send_symbol_hover(const char *id, Symbol *sym);
 static bool send_file_module_function_hover(const char *id,
                                             const char *module_name,
                                             const char *func_name) {
-  if (!g_doc) {
-    return false;
-  }
-  for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
-    if (!mod->name || strcmp(mod->name, module_name) != 0) {
+  ImportedModule *mod =
+      lsp_find_imported_module(module_name, strlen(module_name));
+  for (Symbol *fn = lsp_imported_module_exports(mod); fn; fn = fn->next) {
+    if (fn->type != SYMBOL_FUNCTION || !fn->name ||
+        strcmp(fn->name, func_name) != 0) {
       continue;
     }
-    if (!mod->exports && mod->file_path) {
-      mod->exports = load_module_exports(mod->file_path);
-    }
-    for (Symbol *fn = mod->exports; fn; fn = fn->next) {
-      if (fn->type != SYMBOL_FUNCTION || !fn->name ||
-          strcmp(fn->name, func_name) != 0) {
-        continue;
-      }
-      char *text = NULL;
-      size_t len = 0;
-      size_t capacity = 0;
-      bool ok = hover_appendf(&text, &len, &capacity,
-                              LSP_HOVER_MAX_MARKDOWN_SIZE,
-                              "**function** `%s.%s`\n\n**Module:** `%s`\n\n",
-                              module_name, func_name, module_name);
-      ok = ok && hover_append_params(&text, &len, &capacity, fn, "optional");
-      bool sent = ok && send_markdown_hover_response(id, text ? text : "");
-      free(text);
-      return sent;
-    }
-    return false;
+    char *text = NULL;
+    size_t len = 0;
+    size_t capacity = 0;
+    bool ok = hover_appendf(&text, &len, &capacity, LSP_HOVER_MAX_MARKDOWN_SIZE,
+                            "**function** `%s.%s`\n\n**Module:** `%s`\n\n",
+                            module_name, func_name, module_name);
+    ok = ok && hover_append_params(&text, &len, &capacity, fn, "optional");
+    bool sent = ok && send_markdown_hover_response(id, text ? text : "");
+    free(text);
+    return sent;
   }
   return false;
 }
@@ -314,15 +303,14 @@ static bool send_module_hover(const char *id, const char *name) {
   if (lsp_is_builtin_module(name)) {
     return send_builtin_module_hover(id, name);
   }
-  for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
-    if (mod->name && strcmp(mod->name, name) == 0) {
-      char *module_info = get_module_hover_info(mod);
-      bool sent = module_info && send_markdown_hover_response(id, module_info);
-      free(module_info);
-      return sent;
-    }
+  ImportedModule *mod = lsp_find_imported_module(name, strlen(name));
+  if (!mod) {
+    return false;
   }
-  return false;
+  char *module_info = get_module_hover_info(mod);
+  bool sent = module_info && send_markdown_hover_response(id, module_info);
+  free(module_info);
+  return sent;
 }
 
 /*

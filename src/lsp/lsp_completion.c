@@ -297,21 +297,12 @@ static void add_module_completions(CompletionBuffer *buf, const char *module) {
     return;
   }
 
-  for (ImportedModule *mod = g_doc ? g_doc->imported_modules : NULL; mod;
-       mod = mod->next) {
-    if (!mod->name || strcmp(mod->name, module) != 0) {
-      continue;
+  ImportedModule *mod = lsp_find_imported_module(module, strlen(module));
+  for (Symbol *sym = lsp_imported_module_exports(mod); sym; sym = sym->next) {
+    if (sym->type == SYMBOL_FUNCTION && sym->name) {
+      completion_add(buf, sym->name, COMPLETION_KIND_FUNCTION,
+                     "Module function");
     }
-    if (!mod->exports && mod->file_path) {
-      mod->exports = load_module_exports(mod->file_path);
-    }
-    for (Symbol *sym = mod->exports; sym; sym = sym->next) {
-      if (sym->type == SYMBOL_FUNCTION && sym->name) {
-        completion_add(buf, sym->name, COMPLETION_KIND_FUNCTION,
-                       "Module function");
-      }
-    }
-    return;
   }
 }
 

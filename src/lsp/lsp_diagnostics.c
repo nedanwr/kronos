@@ -1840,97 +1840,89 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
             // Validated below with the shared built-in metadata.
           } else if (is_module_imported(module_name)) {
             // File-based module - validate function exists
-            ImportedModule *mod = g_doc ? g_doc->imported_modules : NULL;
-            while (mod) {
-              if (mod->name && strcmp(mod->name, module_name) == 0) {
-                // Load exports if needed
-                if (!mod->exports && mod->file_path) {
-                  mod->exports = load_module_exports(mod->file_path);
-                }
-
-                // Find the function in exports
-                Symbol *func_sym = mod->exports;
-                bool found = false;
-                while (func_sym) {
-                  if (func_sym->type == SYMBOL_FUNCTION &&
-                      strcmp(func_sym->name, actual_func_name) == 0) {
-                    found = true;
-                    // Validate argument count with default/variadic support
-                    size_t required = func_sym->required_param_count;
-                    size_t max_args = func_sym->has_variadic ? SIZE_MAX : func_sym->param_count;
-                    bool arg_error = false;
-                    char escaped_msg[LSP_ERROR_MSG_SIZE];
-
-                    if (arg_count < required) {
-                      arg_error = true;
-                      snprintf(escaped_msg, sizeof(escaped_msg),
-                          "Function '%s.%s' requires at least %zu argument%s, "
-                          "but got %zu",
-                          module_name, actual_func_name, required,
-                          required == 1 ? "" : "s", arg_count);
-                    } else if (arg_count > max_args) {
-                      arg_error = true;
-                      snprintf(escaped_msg, sizeof(escaped_msg),
-                          "Function '%s.%s' accepts at most %zu argument%s, "
-                          "but got %zu",
-                          module_name, actual_func_name, func_sym->param_count,
-                          func_sym->param_count == 1 ? "" : "s", arg_count);
-                    }
-
-                    if (arg_error) {
-                      size_t line = node->line > 0 ? node->line : 1;
-                      size_t col = node->column > 0 ? node->column - 1 : 0;
-
-                      char escaped_msg_final[LSP_ERROR_MSG_SIZE];
-                      json_escape(escaped_msg, escaped_msg_final,
-                                  sizeof(escaped_msg_final));
-
-                      size_t needed = strlen(escaped_msg_final) + 200;
-                      SAFE_DIAGNOSTICS_WRITE(
-                          diagnostics, capacity, pos, remaining, needed,
-                          "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":"
-                          "%zu},"
-                          "\"end\":{\"line\":%zu,\"character\":%zu}},"
-                          "\"severity\":2,"
-                          "\"message\":\"%s\"}",
-                          *has_diagnostics ? "," : "", line - 1, col,
-                          line - 1, col + call_name_span(node),
-                          escaped_msg_final);
-                      *has_diagnostics = true;
-                    }
-                    break;
-                  }
-                  func_sym = func_sym->next;
-                }
-
-                if (!found) {
-                  // Function not found in module
-                  size_t line = node->line > 0 ? node->line : 1;
-                  size_t col = node->column > 0 ? node->column - 1 : 0;
-
+            ImportedModule *mod =
+                lsp_find_imported_module(module_name, module_len);
+            if (mod) {
+              // Find the function in exports
+              Symbol *func_sym = lsp_imported_module_exports(mod);
+              bool found = false;
+              while (func_sym) {
+                if (func_sym->type == SYMBOL_FUNCTION &&
+                    strcmp(func_sym->name, actual_func_name) == 0) {
+                  found = true;
+                  // Validate argument count with default/variadic support
+                  size_t required = func_sym->required_param_count;
+                  size_t max_args = func_sym->has_variadic ? SIZE_MAX : func_sym->param_count;
+                  bool arg_error = false;
                   char escaped_msg[LSP_ERROR_MSG_SIZE];
-                  snprintf(escaped_msg, sizeof(escaped_msg),
-                           "Function '%s' not found in module '%s'",
-                           actual_func_name, module_name);
-                  char escaped_msg_final[LSP_ERROR_MSG_SIZE];
-                  json_escape(escaped_msg, escaped_msg_final,
-                              sizeof(escaped_msg_final));
 
-                  size_t needed = strlen(escaped_msg_final) + 200;
-                  SAFE_DIAGNOSTICS_WRITE(
-                      diagnostics, capacity, pos, remaining, needed,
-                      "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu}"
-                      ","
-                      "\"end\":{\"line\":%zu,\"character\":%zu}},"
-                      "\"severity\":2,"
-                      "\"message\":\"%s\"}",
-                      *has_diagnostics ? "," : "", line - 1, col, line - 1,
-                      col + call_name_span(node), escaped_msg_final);
-                  *has_diagnostics = true;
+                  if (arg_count < required) {
+                    arg_error = true;
+                    snprintf(escaped_msg, sizeof(escaped_msg),
+                        "Function '%s.%s' requires at least %zu argument%s, "
+                        "but got %zu",
+                        module_name, actual_func_name, required,
+                        required == 1 ? "" : "s", arg_count);
+                  } else if (arg_count > max_args) {
+                    arg_error = true;
+                    snprintf(escaped_msg, sizeof(escaped_msg),
+                        "Function '%s.%s' accepts at most %zu argument%s, "
+                        "but got %zu",
+                        module_name, actual_func_name, func_sym->param_count,
+                        func_sym->param_count == 1 ? "" : "s", arg_count);
+                  }
+
+                  if (arg_error) {
+                    size_t line = node->line > 0 ? node->line : 1;
+                    size_t col = node->column > 0 ? node->column - 1 : 0;
+
+                    char escaped_msg_final[LSP_ERROR_MSG_SIZE];
+                    json_escape(escaped_msg, escaped_msg_final,
+                                sizeof(escaped_msg_final));
+
+                    size_t needed = strlen(escaped_msg_final) + 200;
+                    SAFE_DIAGNOSTICS_WRITE(
+                        diagnostics, capacity, pos, remaining, needed,
+                        "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":"
+                        "%zu},"
+                        "\"end\":{\"line\":%zu,\"character\":%zu}},"
+                        "\"severity\":2,"
+                        "\"message\":\"%s\"}",
+                        *has_diagnostics ? "," : "", line - 1, col,
+                        line - 1, col + call_name_span(node),
+                        escaped_msg_final);
+                    *has_diagnostics = true;
+                  }
+                  break;
                 }
-                break;
+                func_sym = func_sym->next;
               }
-              mod = mod->next;
+
+              if (!found) {
+                // Function not found in module
+                size_t line = node->line > 0 ? node->line : 1;
+                size_t col = node->column > 0 ? node->column - 1 : 0;
+
+                char escaped_msg[LSP_ERROR_MSG_SIZE];
+                snprintf(escaped_msg, sizeof(escaped_msg),
+                         "Function '%s' not found in module '%s'",
+                         actual_func_name, module_name);
+                char escaped_msg_final[LSP_ERROR_MSG_SIZE];
+                json_escape(escaped_msg, escaped_msg_final,
+                            sizeof(escaped_msg_final));
+
+                size_t needed = strlen(escaped_msg_final) + 200;
+                SAFE_DIAGNOSTICS_WRITE(
+                    diagnostics, capacity, pos, remaining, needed,
+                    "%s{\"range\":{\"start\":{\"line\":%zu,\"character\":%zu}"
+                    ","
+                    "\"end\":{\"line\":%zu,\"character\":%zu}},"
+                    "\"severity\":2,"
+                    "\"message\":\"%s\"}",
+                    *has_diagnostics ? "," : "", line - 1, col, line - 1,
+                    col + call_name_span(node), escaped_msg_final);
+                *has_diagnostics = true;
+              }
             }
             free(module_name);
             continue;

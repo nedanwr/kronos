@@ -966,6 +966,42 @@ void free_imported_modules(ImportedModule *modules) {
   }
 }
 
+/*
+ * Resolve an imported module by name. When the same name is imported more
+ * than once, the file-backed import wins (it owns the name at runtime);
+ * otherwise the first matching record is used.
+ */
+ImportedModule *lsp_find_imported_module(const char *name, size_t len) {
+  if (!g_doc || !name) {
+    return NULL;
+  }
+  ImportedModule *first = NULL;
+  for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
+    if (!mod->name || strlen(mod->name) != len ||
+        strncmp(mod->name, name, len) != 0) {
+      continue;
+    }
+    if (mod->file_path) {
+      return mod;
+    }
+    if (!first) {
+      first = mod;
+    }
+  }
+  return first;
+}
+
+/* Exports of an imported module, loaded from its file on first use. */
+Symbol *lsp_imported_module_exports(ImportedModule *mod) {
+  if (!mod) {
+    return NULL;
+  }
+  if (!mod->exports && mod->file_path) {
+    mod->exports = load_module_exports(mod->file_path);
+  }
+  return mod->exports;
+}
+
 bool is_module_imported(const char *module_name) {
   if (!g_doc || !module_name)
     return false;
@@ -975,14 +1011,7 @@ bool is_module_imported(const char *module_name) {
     return true;
 
   // Check imported modules
-  ImportedModule *mod = g_doc->imported_modules;
-  while (mod) {
-    if (mod->name && strcmp(mod->name, module_name) == 0)
-      return true;
-    mod = mod->next;
-  }
-
-  return false;
+  return lsp_find_imported_module(module_name, strlen(module_name)) != NULL;
 }
 
 Symbol *load_module_exports(const char *file_path) {
@@ -1219,10 +1248,7 @@ char *get_module_hover_info(ImportedModule *mod) {
   if (!mod)
     return NULL;
 
-  // Load exports if not already loaded
-  if (!mod->exports && mod->file_path) {
-    mod->exports = load_module_exports(mod->file_path);
-  }
+  lsp_imported_module_exports(mod);
 
   // Build hover text
   const size_t buffer_size = 4096;

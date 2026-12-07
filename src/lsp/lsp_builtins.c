@@ -208,13 +208,8 @@ const LspBuiltin *lsp_builtin_find(const char *name) {
 }
 
 static bool has_file_module_import(const char *name) {
-  for (const ImportedModule *mod = g_doc ? g_doc->imported_modules : NULL; mod;
-       mod = mod->next) {
-    if (mod->file_path && mod->name && strcmp(mod->name, name) == 0) {
-      return true;
-    }
-  }
-  return false;
+  const ImportedModule *mod = lsp_find_imported_module(name, strlen(name));
+  return mod && mod->file_path;
 }
 
 bool lsp_is_builtin_module(const char *name) {

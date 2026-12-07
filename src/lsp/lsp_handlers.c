@@ -684,21 +684,12 @@ static Symbol *find_module_export(const char *module_name, size_t module_len,
   if (!g_doc) {
     return NULL;
   }
-  for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
-    if (!mod->name || strlen(mod->name) != module_len ||
-        strncmp(mod->name, module_name, module_len) != 0) {
-      continue;
+  ImportedModule *mod = lsp_find_imported_module(module_name, module_len);
+  for (Symbol *sym = lsp_imported_module_exports(mod); sym; sym = sym->next) {
+    if (sym->type == SYMBOL_FUNCTION && sym->name &&
+        strcmp(sym->name, function_name) == 0) {
+      return sym;
     }
-    if (!mod->exports && mod->file_path) {
-      mod->exports = load_module_exports(mod->file_path);
-    }
-    for (Symbol *sym = mod->exports; sym; sym = sym->next) {
-      if (sym->type == SYMBOL_FUNCTION && sym->name &&
-          strcmp(sym->name, function_name) == 0) {
-        return sym;
-      }
-    }
-    return NULL;
   }
   return NULL;
 }

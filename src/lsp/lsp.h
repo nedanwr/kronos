@@ -144,6 +144,8 @@ void free_symbols(Symbol *sym);
 void get_node_position(ASTNode *node, size_t *line, size_t *col);
 void free_imported_modules(ImportedModule *modules);
 bool is_module_imported(const char *module_name);
+ImportedModule *lsp_find_imported_module(const char *name, size_t len);
+Symbol *lsp_imported_module_exports(ImportedModule *mod);
 Symbol *load_module_exports(const char *file_path);
 char *get_module_hover_info(ImportedModule *mod);
 void free_document_state(DocumentState *doc);
