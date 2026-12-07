@@ -294,7 +294,9 @@ coverage-clean:
 
 WASM_CC = emcc
 WASM_CFLAGS = -Wall -Wextra -std=c11 -O2 -Iinclude -Isrc
-WASM_LDFLAGS = -lm
+# Fixes Emscripten's local-time conversions for years 0-99.
+WASM_JS_LIB = wasm/library_time.js
+WASM_LDFLAGS = -lm --js-library $(WASM_JS_LIB)
 
 # WASM source files (exclude main.c, linenoise.c - use wasm entry point instead)
 WASM_SRC = $(CORE_SRC) $(FRONTEND_SRC) $(COMPILER_SRC) $(VM_SRC) wasm/kronos_wasm.c
@@ -310,6 +312,7 @@ WASM_SETTINGS = \
 	-s EXPORT_NAME="createKronosModule" \
 	-s EXPORTED_FUNCTIONS='["_kronos_wasm_init","_kronos_wasm_run","_kronos_wasm_cleanup","_kronos_wasm_reset","_kronos_wasm_get_error","_kronos_wasm_get_warnings","_kronos_wasm_version","_malloc","_free"]' \
 	-s EXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","lengthBytesUTF8"]' \
+	-s INCOMING_MODULE_JS_API='["arguments","instantiateWasm","locateFile","monitorRunDependencies","noExitRuntime","onAbort","onRuntimeInitialized","postRun","preInit","preRun","print","printErr","setStatus","stderr","stdin","stdout","thisProgram","wasmBinary"]' \
 	-s ALLOW_MEMORY_GROWTH=1 \
 	-s INITIAL_MEMORY=16777216 \
 	-s MAXIMUM_MEMORY=268435456 \
@@ -323,7 +326,7 @@ WASM_SETTINGS = \
 # Build WASM for production
 wasm: $(WASM_TARGET)
 
-$(WASM_TARGET): $(WASM_SRC)
+$(WASM_TARGET): $(WASM_SRC) $(WASM_JS_LIB)
 	@mkdir -p $(WASM_OUT_DIR)
 	$(WASM_CC) $(WASM_CFLAGS) $(WASM_SRC) -o $@ $(WASM_LDFLAGS) $(WASM_SETTINGS)
 	@echo "  Built WebAssembly module: $@"
@@ -334,7 +337,7 @@ wasm-debug: WASM_CFLAGS += -g -s ASSERTIONS=2 -s SAFE_HEAP=1
 wasm-debug: $(WASM_TARGET)
 
 # Build a Node-compatible WASM module and exercise the exported API end to end.
-test-wasm:
+test-wasm: $(WASM_SRC) $(WASM_JS_LIB)
 	@mkdir -p tests/wasm/build
 	$(WASM_CC) $(WASM_CFLAGS) $(WASM_SRC) -o tests/wasm/build/kronos.cjs \
 		$(WASM_LDFLAGS) -s WASM=1 -s MODULARIZE=1 \
