@@ -1995,19 +1995,21 @@ KronosValue *vm_get_local(CallFrame *frame, const char *name) {
   return NULL;
 }
 
-// Get variable (try local first, then global)
-KronosValue *vm_get_variable(KronosVM *vm, const char *name) {
-  // Try local variables if in function
+// Look up variable (local first, then global) without reporting errors
+static KronosValue *vm_lookup_variable(KronosVM *vm, const char *name) {
   if (vm->current_frame) {
     KronosValue *local = vm_get_local(vm->current_frame, name);
     if (local)
       return local;
   }
+  return vm_get_global(vm, name);
+}
 
-  // Try global variables
-  KronosValue *global = vm_get_global(vm, name);
-  if (global)
-    return global;
+// Get variable (try local first, then global)
+KronosValue *vm_get_variable(KronosVM *vm, const char *name) {
+  KronosValue *value = vm_lookup_variable(vm, name);
+  if (value)
+    return value;
 
   vm_set_errorf(vm, KRONOS_ERR_NOT_FOUND, "Undefined variable '%s'", name);
   return NULL;
@@ -3281,7 +3283,7 @@ static int handle_op_call_func(KronosVM *vm) {
   }
 
   // Try variable containing a function value (lambda)
-  KronosValue *var_val = vm_get_variable(vm, func_name);
+  KronosValue *var_val = vm_lookup_variable(vm, func_name);
   if (var_val && var_val->type == VAL_FUNCTION) {
     // Named arguments not yet supported for lambda calls
     if (named_count > 0) {
@@ -3293,12 +3295,6 @@ static int handle_op_call_func(KronosVM *vm) {
     // Call the function value
     return vm_call_function_value(vm, var_val, func_name, arg_count);
   }
-  // If vm_get_variable set an error (variable not found), clear it because
-  // we're going to try looking up a named function instead
-  if (!var_val) {
-    vm_clear_error(vm);
-  }
-
   // Try user-defined function
   Function *func = vm_get_function(vm, func_name);
   if (!func) {
