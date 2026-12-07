@@ -20,6 +20,24 @@ def main():
     with tempfile.TemporaryDirectory(prefix="kronos-exit-") as directory:
         directory = Path(directory)
 
+        def run(command, stdin=None):
+            """Run a command, under Valgrind when requested, and check its report."""
+            if options.valgrind:
+                logfile = directory / "valgrind.log"
+                command = [
+                    "valgrind", "--leak-check=full", "--show-leak-kinds=all",
+                    "--errors-for-leak-kinds=all", "--track-origins=yes",
+                    "--error-exitcode=97", f"--log-file={logfile}",
+                ] + command
+            result = subprocess.run(command, cwd=ROOT, text=True, input=stdin,
+                                    capture_output=True,
+                                    timeout=60 if options.valgrind else 5)
+            if options.valgrind:
+                report = logfile.read_text()
+                # Check the report too: a requested exit status can equal 97.
+                assert "ERROR SUMMARY: 0 errors" in report, report
+            return result
+
         def check(mode, sources, status, output, error=None, missing_tail=False):
             nonlocal count
             command = [str(BINARY)]
@@ -32,16 +50,7 @@ def main():
                     command.extend([mode, source])
             if missing_tail:
                 command.append(str(directory / "does-not-exist.kr"))
-            if options.valgrind:
-                logfile = directory / "valgrind.log"
-                command = [
-                    "valgrind", "--leak-check=full", "--show-leak-kinds=all",
-                    "--errors-for-leak-kinds=all", "--track-origins=yes",
-                    "--error-exitcode=97", f"--log-file={logfile}",
-                ] + command
-            result = subprocess.run(command, cwd=ROOT, text=True,
-                                    capture_output=True,
-                                    timeout=60 if options.valgrind else 5)
+            result = run(command)
             context = (mode, sources, result)
             assert result.returncode == status, context
             assert result.stdout == output, context
@@ -51,10 +60,6 @@ def main():
                 assert error in result.stderr, context
                 assert "AddressSanitizer" not in result.stderr, context
                 assert "runtime error:" not in result.stderr, context
-            if options.valgrind:
-                report = logfile.read_text()
-                # Check the report too: a requested exit status can equal 97.
-                assert "ERROR SUMMARY: 0 errors" in report, report
             count += 1
 
         for mode in ("file", "-e", "--execute"):
@@ -110,9 +115,8 @@ def main():
             for later in ('print "later"', "set to"):
                 submissions = ['print "before"', "import os",
                                f"call os.exit with {status}", later]
-                result = subprocess.run([str(BINARY)], cwd=ROOT, text=True,
-                                        input="\n\n".join(submissions) + "\n\n",
-                                        capture_output=True, timeout=5)
+                result = run([str(BINARY)],
+                             stdin="\n\n".join(submissions) + "\n\n")
                 context = (submissions, result)
                 assert result.returncode == status, context
                 assert result.stdout == banner + "before\n", context
