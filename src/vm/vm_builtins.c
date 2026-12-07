@@ -1648,9 +1648,28 @@ int builtin_find(KronosVM *vm, uint8_t arg_count) {
   int status = pop_string_pair(vm, arg_count, "find", &text, &needle);
   if (status != 0)
     return status;
-  const char *match = strstr(text->as.string.data, needle->as.string.data);
-  double index = match ? (double)(match - text->as.string.data) : -1.0;
+  size_t text_length = text->as.string.length;
+  size_t needle_length = needle->as.string.length;
+  double index = -1.0;
+  if (needle_length == 0) {
+    index = 0.0;
+  } else if (needle_length <= text_length) {
+    // Use stored lengths so embedded NUL bytes remain ordinary string bytes.
+    size_t last = text_length - needle_length;
+    for (size_t offset = 0; offset <= last; offset++) {
+      if (memcmp(text->as.string.data + offset, needle->as.string.data,
+                 needle_length) == 0) {
+        index = (double)offset;
+        break;
+      }
+    }
+  }
   KronosValue *result = value_new_number(index);
+  if (!result) {
+    value_release(text);
+    value_release(needle);
+    return vm_error(vm, KRONOS_ERR_INTERNAL, "Failed to allocate result");
+  }
   PUSH_OR_RETURN_WITH_CLEANUP(vm, result, value_release(result);
                               value_release(text); value_release(needle););
   value_release(result);
@@ -1945,7 +1964,11 @@ int builtin_now(KronosVM *vm, uint8_t arg_count) {
   if (arg_count != 0)
     return vm_errorf(vm, KRONOS_ERR_RUNTIME,
                      "Function 'now' expects 0 arguments, got %d", arg_count);
-  KronosValue *result = value_new_number((double)time(NULL));
+  time_t current = time(NULL);
+  if (current == (time_t)-1)
+    return vm_error(vm, KRONOS_ERR_RUNTIME,
+                    "Function 'now' could not read the system clock");
+  KronosValue *result = value_new_number((double)current);
   if (!result)
     return vm_error(vm, KRONOS_ERR_INTERNAL, "Failed to allocate result");
   PUSH_OR_RETURN_WITH_CLEANUP(vm, result, value_release(result););
@@ -2538,10 +2561,13 @@ static KronosValue *json_parse_number(JsonParser *parser) {
       cursor++;
   }
 
-  errno = 0;
+  // strtod sets ERANGE for subnormal results as well as overflow, so judge
+  // the returned value instead: overflow is rejected as non-finite, while
+  // values too small to represent underflow to zero (or a subnormal) and are
+  // accepted, as RFC 8259 permits approximating such numbers.
   char *end;
   double number = strtod(start, &end);
-  if (end != cursor || errno == ERANGE || !isfinite(number)) {
+  if (end != cursor || !isfinite(number)) {
     parser->error = "JSON number is outside the supported range";
     return NULL;
   }
