@@ -198,6 +198,13 @@ void vm_clear_stack(KronosVM *vm);
  */
 int vm_execute(KronosVM *vm, Bytecode *bytecode);
 
+// exit flags the calling VM and the root only, so module VMs between them
+// must also watch the root to stop.
+static inline bool vm_exit_pending(const KronosVM *vm) {
+  return vm->exit_requested ||
+         (vm->root_vm_ref && vm->root_vm_ref->exit_requested);
+}
+
 /**
  * @brief Set or update a global variable in the VM.
  *

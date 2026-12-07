@@ -275,7 +275,7 @@ static int run_function_callback(KronosVM *vm, const char *callback_name,
   int exec_status = vm_execute(vm, vm->bytecode);
   // An exit inside the callback stops it early with no result to pop, so
   // unwind it like an error and leave *out_result NULL.
-  if (exec_status != 0 || vm->exit_requested) {
+  if (exec_status != 0 || vm_exit_pending(vm)) {
     // Exit can fire from a function nested inside the callback, so unwind
     // every frame the callback left behind, not just the top one.
     while (vm->call_stack_size > saved_call_stack_size) {
@@ -3121,7 +3121,7 @@ int builtin_filter(KronosVM *vm, uint8_t arg_count) {
     KronosValue *callback_result = NULL;
     int status = run_function_callback(vm, "filter callback", callback_arg,
                                        callback_args, 1, &callback_result);
-    if (status != 0 || vm->exit_requested) {
+    if (status != 0 || vm_exit_pending(vm)) {
       value_release(result);
       value_release(callback_arg);
       value_release(list_arg);
@@ -3198,7 +3198,7 @@ int builtin_map(KronosVM *vm, uint8_t arg_count) {
     KronosValue *mapped_value = NULL;
     int status = run_function_callback(vm, "map callback", callback_arg,
                                        callback_args, 1, &mapped_value);
-    if (status != 0 || vm->exit_requested) {
+    if (status != 0 || vm_exit_pending(vm)) {
       value_release(result);
       value_release(callback_arg);
       value_release(list_arg);

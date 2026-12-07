@@ -5706,10 +5706,7 @@ int vm_execute(KronosVM *vm, Bytecode *bytecode) {
   bool handling_exception = false;
 
   while (1) {
-    // exit flags the calling VM and the root only, so module VMs between
-    // them must also watch the root to stop.
-    if (vm->exit_requested ||
-        (vm->root_vm_ref && vm->root_vm_ref->exit_requested))
+    if (vm_exit_pending(vm))
       return 0;
 
     // Once a catch block has consumed the error, return to normal execution.
