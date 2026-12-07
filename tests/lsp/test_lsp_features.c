@@ -1957,13 +1957,20 @@ TEST(lsp_core_stdlib_hover_qualifiers_modules_and_utf16) {
       "set b to time.find(\"0\")\n"
       "call string.sin with 1\n"
       "set d to call math.sin with 0\n"
-      "set e to \"\xF0\x9F\x98\x80\".rfind(\"x\")\n";
+      "set e to \"\xF0\x9F\x98\x80\".rfind(\"x\")\n"
+      "set f to call json.cos with 0\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
-  // Like the runtime, a module only exposes its own members.
+  // Like the runtime, a module only exposes its own members, in statements
+  // and expressions alike.
   char *diag = lsp_read_diagnostics_with_message("not found in module", 6);
   ASSERT_PTR_NOT_NULL(diag);
   ASSERT_TRUE(lsp_response_contains(
       diag, "Function 'sin' not found in module 'string'"));
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "Function 'cos' not found in module 'json'"));
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "{\"start\":{\"line\":6,\"character\":9},"
+            "\"end\":{\"line\":6,\"character\":22}}"));
   free(diag);
 
   // `call time.now` dispatches to the module even with a `time` variable.

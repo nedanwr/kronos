@@ -1643,8 +1643,9 @@ static void format_arity_message(char *out, size_t out_size, const char *kind,
 
 /*
  * Report argument-count and receiver-type errors for a call that resolves to a
- * built-in. Method calls are described without their implicit receiver.
- * Returns false when the call does not resolve to a built-in.
+ * built-in, or an unknown member of a built-in module. Method calls are
+ * described without their implicit receiver. Returns false when the call does
+ * not name a built-in.
  */
 static bool check_builtin_call_signature(ASTNode *node, Symbol *symbols,
                                          AST *ast,
@@ -1657,7 +1658,9 @@ static bool check_builtin_call_signature(ASTNode *node, Symbol *symbols,
   }
   const char *name = node->as.call.name;
   const LspBuiltin *builtin = lsp_resolve_builtin_call(name, symbols);
-  if (!builtin) {
+  size_t prefix_len = 0;
+  if (!builtin && (node->as.call.is_method ||
+                   !lsp_builtin_module_prefix(name, &prefix_len))) {
     return false;
   }
 
@@ -1666,7 +1669,12 @@ static bool check_builtin_call_signature(ASTNode *node, Symbol *symbols,
   char message[LSP_ERROR_MSG_SIZE];
   message[0] = '\0';
 
-  if (is_method && !lsp_builtin_accepts_receiver(builtin)) {
+  if (!builtin) {
+    // A built-in module only exposes its own members at runtime.
+    snprintf(message, sizeof(message),
+             "Function '%s' not found in module '%.*s'", name + prefix_len + 1,
+             (int)prefix_len, name);
+  } else if (is_method && !lsp_builtin_accepts_receiver(builtin)) {
     snprintf(message, sizeof(message),
              "Method '%s' cannot be called on a value; it takes no arguments",
              builtin->name);
@@ -1982,11 +1990,8 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
                                               has_diagnostics, capacity,
                                               true)) {
         // Built-in arity and receiver types were validated above.
-      } else if (dot ? (lsp_builtin_module_prefix(func_name, NULL) ||
-                        !find_symbol(dot + 1))
-                     : !sym) {
-        // Not a user function, callable variable, or built-in. A built-in
-        // module only exposes its own members at runtime.
+      } else if (dot ? !find_symbol(dot + 1) : !sym) {
+        // Not a user function, callable variable, or built-in.
         size_t line = node->line > 0 ? node->line - 1 : 0;
         size_t col = node->column > 0 ? node->column - 1 : 0;
 
