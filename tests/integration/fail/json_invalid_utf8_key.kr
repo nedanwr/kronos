@@ -1,0 +1,3 @@
+# An invalid UTF-8 map key must not be emitted as JSON.
+set data to map "ÿ": 1
+print call to_json with data

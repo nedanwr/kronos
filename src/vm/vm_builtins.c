@@ -2317,6 +2317,39 @@ static bool json_append_utf8(JsonBuffer *buffer, unsigned codepoint) {
   return json_buffer_append(buffer, bytes, length);
 }
 
+/* Length of the well-formed UTF-8 sequence at text (lead byte >= 0x80), or 0
+ * if it is truncated, overlong, a surrogate, or above U+10FFFF. */
+static size_t json_utf8_sequence_length(const unsigned char *text,
+                                        size_t available) {
+  unsigned char lead = text[0];
+  size_t length;
+  unsigned char min = 0x80, max = 0xbf;
+  if (lead >= 0xc2 && lead <= 0xdf) {
+    length = 2;
+  } else if (lead >= 0xe0 && lead <= 0xef) {
+    length = 3;
+    if (lead == 0xe0)
+      min = 0xa0;
+    else if (lead == 0xed)
+      max = 0x9f;
+  } else if (lead >= 0xf0 && lead <= 0xf4) {
+    length = 4;
+    if (lead == 0xf0)
+      min = 0x90;
+    else if (lead == 0xf4)
+      max = 0x8f;
+  } else {
+    return 0;
+  }
+  if (available < length || text[1] < min || text[1] > max)
+    return 0;
+  for (size_t i = 2; i < length; i++) {
+    if ((text[i] & 0xc0) != 0x80)
+      return 0;
+  }
+  return length;
+}
+
 static int json_hex_digit(char character) {
   if (character >= '0' && character <= '9')
     return character - '0';
@@ -2357,6 +2390,21 @@ static KronosValue *json_parse_string(JsonParser *parser) {
       parser->error = "Unescaped control character in JSON string";
       free(buffer.data);
       return NULL;
+    }
+    if (character >= 0x80) {
+      const char *start = parser->cursor - 1;
+      size_t length = json_utf8_sequence_length(
+          (const unsigned char *)start, (size_t)(parser->end - start));
+      if (length == 0)
+        parser->error = "Invalid UTF-8 in JSON string";
+      else if (!json_buffer_append(&buffer, start, length))
+        parser->error = "Failed to allocate JSON string";
+      if (parser->error) {
+        free(buffer.data);
+        return NULL;
+      }
+      parser->cursor = start + length;
+      continue;
     }
     if (character != '\\') {
       if (!json_buffer_append(&buffer, (const char *)&character, 1))
@@ -2658,6 +2706,12 @@ static bool json_serialize_string(JsonBuffer *buffer, const char *text,
       snprintf(unicode, sizeof(unicode), "\\u%04x", character);
       if (!json_buffer_append(buffer, unicode, 6))
         return false;
+    } else if (character >= 0x80) {
+      size_t sequence = json_utf8_sequence_length(
+          (const unsigned char *)text + i, length - i);
+      if (sequence == 0 || !json_buffer_append(buffer, text + i, sequence))
+        return false;
+      i += sequence - 1;
     } else if (!json_buffer_append(buffer, (const char *)&character, 1)) {
       return false;
     }
