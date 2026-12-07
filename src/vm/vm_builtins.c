@@ -2201,6 +2201,12 @@ int builtin_env(KronosVM *vm, uint8_t arg_count) {
     return vm_error(vm, KRONOS_ERR_RUNTIME,
                     "Function 'env' requires a string argument");
   }
+  // getenv reads a C string, so an embedded NUL would truncate the name.
+  if (memchr(name->as.string.data, '\0', name->as.string.length)) {
+    value_release(name);
+    return vm_error(vm, KRONOS_ERR_RUNTIME,
+                    "Function 'env' name must not contain a NUL character");
+  }
   const char *value = getenv(name->as.string.data);
   KronosValue *result = value ? value_new_string(value, strlen(value))
                               : value_new_nil();
