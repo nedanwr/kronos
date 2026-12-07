@@ -2155,9 +2155,13 @@ int builtin_sleep(KronosVM *vm, uint8_t arg_count) {
   }
   struct timespec requested = {(time_t)integral,
                                (long)(fractional * 1000000000.0)};
-  while (nanosleep(&requested, &requested) != 0 && errno == EINTR) {
-  }
   value_release(duration);
+  // On EINTR, nanosleep stores the unslept time in its second argument, so
+  // retrying with the same struct resumes with only the remaining interval.
+  while (nanosleep(&requested, &requested) != 0) {
+    if (errno != EINTR)
+      return vm_error(vm, KRONOS_ERR_RUNTIME, "Function 'sleep' failed");
+  }
   KronosValue *result = value_new_nil();
   if (!result)
     return vm_error(vm, KRONOS_ERR_INTERNAL, "Failed to allocate result");
