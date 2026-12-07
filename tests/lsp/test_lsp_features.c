@@ -1921,6 +1921,51 @@ TEST(lsp_core_stdlib_hover_modules_receivers_and_shadowing) {
   free(hover);
 }
 
+TEST(lsp_core_stdlib_hover_qualifiers_modules_and_utf16) {
+  const char *code =
+      "set time to \"2026\"\n"
+      "set a to call time.now\n"
+      "set b to time.find(\"0\")\n"
+      "call string.sin with 1\n"
+      "set d to call math.sin with 0\n"
+      "set e to \"\xF0\x9F\x98\x80\".rfind(\"x\")\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+  // Like the runtime, a module only exposes its own members.
+  char *diag = lsp_read_diagnostics_with_message("not found in module", 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_response_contains(
+      diag, "Function 'sin' not found in module 'string'"));
+  free(diag);
+
+  // `call time.now` dispatches to the module even with a `time` variable.
+  char *hover = lsp_hover(g_ctx, 1, 15);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**module** `time`"));
+  free(hover);
+
+  // Without `call`, the same name is a method receiver.
+  hover = lsp_hover(g_ctx, 2, 10);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**variable** `time`"));
+  free(hover);
+
+  // Built-ins resolve within the named module only.
+  hover = lsp_hover(g_ctx, 3, 13);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "\"result\":null"));
+  free(hover);
+  hover = lsp_hover(g_ctx, 4, 20);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "`math.sin(number)`"));
+  free(hover);
+
+  // Positions count UTF-16 code units: the emoji takes two, not four bytes.
+  hover = lsp_hover(g_ctx, 5, 14);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_response_contains(hover, "**method** `rfind(substring)`"));
+  free(hover);
+}
+
 TEST(lsp_core_stdlib_inlay_hints_and_file_module_calls) {
   const char *code =
       "import utils from \"tests/integration/pass/test_utils_module.kr\"\n"
