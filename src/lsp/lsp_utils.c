@@ -823,6 +823,43 @@ static bool node_declares_loop_variable(ASTNode *node, const char *name,
 }
 
 /**
+ * @brief Advance from the start of a line by an LSP character offset
+ *
+ * LSP positions count UTF-16 code units by default, while documents are
+ * stored as UTF-8. Characters outside the BMP take two units; a malformed
+ * byte counts as one. Stops at the end of the line, and never splits a
+ * UTF-8 sequence.
+ *
+ * @param line_start First byte of the line
+ * @param character UTF-16 offset within the line
+ * @return Pointer to the byte at that offset, or to the line's end
+ */
+const char *lsp_line_offset_to_ptr(const char *line_start, size_t character) {
+  const unsigned char *p = (const unsigned char *)line_start;
+  size_t units = 0;
+  while (units < character && *p && *p != '\n') {
+    size_t len = 1;
+    if (*p >= 0xF0 && *p <= 0xF4) {
+      len = 4;
+    } else if (*p >= 0xE0 && *p <= 0xEF) {
+      len = 3;
+    } else if (*p >= 0xC2 && *p <= 0xDF) {
+      len = 2;
+    }
+    size_t valid = 1;
+    while (valid < len && (p[valid] & 0xC0) == 0x80) {
+      valid++;
+    }
+    if (valid < len) {
+      len = 1; // Malformed sequence: step over one byte.
+    }
+    units += len == 4 ? 2 : 1;
+    p += len;
+  }
+  return (const char *)p;
+}
+
+/**
  * @brief Safely parse an unsigned long from a string
  *
  * Validates input and checks for overflow/underflow errors.

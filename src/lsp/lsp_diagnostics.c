@@ -1982,9 +1982,11 @@ void check_function_calls(AST *ast, const char *text, Symbol *symbols,
                                               has_diagnostics, capacity,
                                               true)) {
         // Built-in arity and receiver types were validated above.
-      } else if (dot ? !find_symbol(dot + 1) : !sym) {
+      } else if (dot ? (lsp_builtin_module_prefix(func_name, NULL) ||
+                        !find_symbol(dot + 1))
+                     : !sym) {
         // Not a user function, callable variable, or built-in. A built-in
-        // module prefix falls back to a same-named function at runtime.
+        // module only exposes its own members at runtime.
         size_t line = node->line > 0 ? node->line - 1 : 0;
         size_t col = node->column > 0 ? node->column - 1 : 0;
 

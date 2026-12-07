@@ -309,14 +309,33 @@ static bool send_builtin_module_hover(const char *id, const char *module) {
   return sent;
 }
 
+/* Describe a built-in or imported file module by name. */
+static bool send_module_hover(const char *id, const char *name) {
+  if (lsp_is_builtin_module(name)) {
+    return send_builtin_module_hover(id, name);
+  }
+  for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
+    if (mod->name && strcmp(mod->name, name) == 0) {
+      char *module_info = get_module_hover_info(mod);
+      bool sent = module_info && send_markdown_hover_response(id, module_info);
+      free(module_info);
+      return sent;
+    }
+  }
+  return false;
+}
+
 /*
  * Copy the identifier (including dotted segments) under the cursor, ending at
  * the segment that contains the cursor. Reports whether the word directly
- * follows the `call` keyword.
+ * follows the `call` keyword, whether a `.` follows it (so it qualifies a
+ * member), and the cursor's byte column. `character` is a UTF-16 offset.
  */
 static char *hover_word_at(const char *source, size_t line, size_t character,
-                           bool *after_call) {
+                           bool *after_call, bool *qualifier,
+                           size_t *byte_column) {
   *after_call = false;
+  *qualifier = false;
   const char *line_start = source;
   for (size_t current = 0; current < line; current++) {
     line_start = strchr(line_start, '\n');
@@ -326,10 +345,8 @@ static char *hover_word_at(const char *source, size_t line, size_t character,
     line_start++;
   }
 
-  const char *cursor = line_start;
-  for (size_t col = 0; col < character && *cursor && *cursor != '\n'; col++) {
-    cursor++;
-  }
+  const char *cursor = lsp_line_offset_to_ptr(line_start, character);
+  *byte_column = (size_t)(cursor - line_start);
 
 #define WORD_CHAR(c) (isalnum((unsigned char)(c)) || (c) == '_' || (c) == '.')
   const char *start = cursor;
@@ -347,6 +364,7 @@ static char *hover_word_at(const char *source, size_t line, size_t character,
   if (end <= start) {
     return NULL;
   }
+  *qualifier = *end == '.';
 
   const char *before = start;
   while (before > line_start && (before[-1] == ' ' || before[-1] == '\t')) {
@@ -390,7 +408,10 @@ void handle_hover(const char *id, const char *body) {
   }
 
   bool after_call = false;
-  char *word = hover_word_at(g_doc->text, line, character, &after_call);
+  bool qualifier = false;
+  size_t column = 0;
+  char *word = hover_word_at(g_doc->text, line, character, &after_call,
+                             &qualifier, &column);
   if (!word) {
     send_response(id, "null");
     return;
@@ -408,7 +429,7 @@ void handle_hover(const char *id, const char *body) {
       *first_dot = '\0';
       if (lsp_is_builtin_module(word)) {
         *first_dot = '.';
-        const LspBuiltin *builtin = lsp_builtin_find(func_name);
+        const LspBuiltin *builtin = lsp_builtin_find_qualified(word);
         sent = builtin && send_builtin_hover(id, builtin, word, false);
       } else {
         sent = send_file_module_function_hover(id, word, func_name);
@@ -432,6 +453,17 @@ void handle_hover(const char *id, const char *body) {
     return;
   }
 
+  // `call module.function` always dispatches to the module, even when a
+  // variable shares its name; `name.method()` keeps the variable receiver.
+  if (after_call && qualifier) {
+    sent = send_module_hover(id, word);
+    free(word);
+    if (!sent) {
+      send_response(id, "null");
+    }
+    return;
+  }
+
   // `call name`: user functions, then built-ins, then callable variables.
   Symbol *sym = after_call ? find_function_named(word) : NULL;
   if (!sym && after_call) {
@@ -446,7 +478,7 @@ void handle_hover(const char *id, const char *body) {
     }
   }
   if (!sym) {
-    sym = find_symbol_at_position(word, line, character);
+    sym = find_symbol_at_position(word, line, column);
   }
   if (sym) {
     free(word);
@@ -454,22 +486,7 @@ void handle_hover(const char *id, const char *body) {
     return;
   }
 
-  // Module names, including the module segment of `call module.function`.
-  if (lsp_is_builtin_module(word)) {
-    sent = send_builtin_module_hover(id, word);
-  } else if (g_doc->imported_modules) {
-    for (ImportedModule *mod = g_doc->imported_modules; mod; mod = mod->next) {
-      if (mod->name && strcmp(mod->name, word) == 0) {
-        char *module_info = get_module_hover_info(mod);
-        if (module_info) {
-          sent = send_markdown_hover_response(id, module_info);
-          free(module_info);
-        }
-        break;
-      }
-    }
-  }
-
+  sent = send_module_hover(id, word);
   if (!sent) {
     const LspBuiltin *builtin = lsp_builtin_find(word);
     sent = builtin && send_builtin_hover(id, builtin, word, false);

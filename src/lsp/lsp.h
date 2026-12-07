@@ -183,6 +183,7 @@ size_t count_symbol_references_for_symbol(const Symbol *symbol, AST *ast);
 bool grow_diagnostics_buffer(char **diagnostics, size_t *capacity,
                              size_t pos, size_t needed);
 bool safe_strtoul(const char *str, size_t *out_value);
+const char *lsp_line_offset_to_ptr(const char *line_start, size_t character);
 
 // Built-in metadata (lsp_builtins.c)
 size_t lsp_builtin_count(void);
@@ -191,6 +192,7 @@ const LspBuiltin *lsp_builtin_find(const char *name);
 bool lsp_is_builtin_module(const char *name);
 const char *lsp_builtin_module_description(const char *name);
 bool lsp_builtin_module_prefix(const char *qualified_name, size_t *prefix_len);
+const LspBuiltin *lsp_builtin_find_qualified(const char *qualified_name);
 const LspBuiltin *lsp_resolve_builtin_call(const char *name,
                                            const Symbol *symbols);
 size_t lsp_builtin_min_args(const LspBuiltin *builtin);

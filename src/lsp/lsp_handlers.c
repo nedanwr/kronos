@@ -713,9 +713,8 @@ static bool resolve_call_target(const char *name, CallTarget *target) {
 
   const char *dot = strchr(name, '.');
   if (dot) {
-    size_t prefix_len = 0;
-    if (lsp_builtin_module_prefix(name, &prefix_len)) {
-      target->builtin = lsp_builtin_find(name + prefix_len + 1);
+    if (lsp_builtin_module_prefix(name, NULL)) {
+      target->builtin = lsp_builtin_find_qualified(name);
     } else if (!strchr(dot + 1, '.')) {
       target->function =
           find_module_export(name, (size_t)(dot - name), dot + 1);

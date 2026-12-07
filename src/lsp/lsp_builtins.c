@@ -248,6 +248,22 @@ bool lsp_builtin_module_prefix(const char *qualified_name, size_t *prefix_len) {
   return true;
 }
 
+const LspBuiltin *lsp_builtin_find_qualified(const char *qualified_name) {
+  size_t prefix_len = 0;
+  if (!lsp_builtin_module_prefix(qualified_name, &prefix_len)) {
+    return NULL;
+  }
+  // Like the runtime, a module only exposes its own members (`json.sin` is
+  // not `math.sin`).
+  const LspBuiltin *builtin = lsp_builtin_find(qualified_name + prefix_len + 1);
+  if (!builtin || !builtin->module ||
+      strncmp(builtin->module, qualified_name, prefix_len) != 0 ||
+      builtin->module[prefix_len] != '\0') {
+    return NULL;
+  }
+  return builtin;
+}
+
 static bool has_user_function(const Symbol *symbols, const char *name) {
   for (const Symbol *sym = symbols; sym; sym = sym->next) {
     if (sym->type == SYMBOL_FUNCTION && sym->name &&
@@ -263,10 +279,9 @@ const LspBuiltin *lsp_resolve_builtin_call(const char *name,
   if (!name) {
     return NULL;
   }
-  size_t prefix_len = 0;
-  if (lsp_builtin_module_prefix(name, &prefix_len)) {
-    // Built-in module prefixes always dispatch to the runtime registry.
-    return lsp_builtin_find(name + prefix_len + 1);
+  if (lsp_builtin_module_prefix(name, NULL)) {
+    // Built-in module prefixes always dispatch to the module's members.
+    return lsp_builtin_find_qualified(name);
   }
   if (strchr(name, '.')) {
     return NULL; // File-module or otherwise unknown qualified name.
