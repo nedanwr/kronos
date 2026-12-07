@@ -3362,7 +3362,7 @@ static int handle_op_call_func(KronosVM *vm) {
       return vm_error(vm, KRONOS_ERR_INTERNAL,
                       "Failed to allocate parameter tracking");
     }
-    for (uint8_t i = 0; i < arg_count && i < regular_param_count; i++) {
+    for (size_t i = 0; i < arg_count && i < regular_param_count; i++) {
       int param_idx = arg_to_param_map[i];
       if (param_idx >= 0 && (size_t)param_idx < regular_param_count) {
         param_covered[param_idx] = true;
