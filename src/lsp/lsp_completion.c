@@ -427,16 +427,26 @@ void handle_completion(const char *id, const char *body) {
     size_t recv_len = dot - recv_start;
     bool numeric = recv_len > 0 && isdigit((unsigned char)line[recv_start]);
 
-    // `module.` unless a variable with that name is visible here.
+    // `call module.` always resolves to the module; a bare `module.` does
+    // unless a variable with that name is visible here.
     char module[64];
     bool is_module = false;
     if (recv_len > 0 && recv_len < sizeof(module) && !numeric &&
         (recv_start == 0 || line[recv_start - 1] != '.')) {
       memcpy(module, line + recv_start, recv_len);
       module[recv_len] = '\0';
+      size_t kw_end = recv_start;
+      while (kw_end > 0 &&
+             (line[kw_end - 1] == ' ' || line[kw_end - 1] == '\t')) {
+        kw_end--;
+      }
+      bool after_call = kw_end < recv_start && kw_end >= 4 &&
+                        strncmp(line + kw_end - 4, "call", 4) == 0 &&
+                        (kw_end == 4 || !is_ident_char(line[kw_end - 5]));
       is_module = (lsp_is_builtin_module(module) ||
                    is_module_imported(module)) &&
-                  !find_symbol_at_position(module, line_no, recv_start);
+                  (after_call ||
+                   !find_symbol_at_position(module, line_no, recv_start));
     }
 
     if (is_module) {

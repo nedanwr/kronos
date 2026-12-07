@@ -1776,7 +1776,8 @@ TEST(lsp_core_stdlib_module_completion) {
       "set e to call json.\n"
       "set f to call regex.\n"
       "set g to call utils.\n"
-      "set h to time.\n";
+      "set h to time.\n"
+      "set i to call time.\n";
   ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr",
       "import utils from \"tests/integration/pass/test_utils_module.kr\"\n"
       "set time to \"2026\"\n"));
@@ -1802,6 +1803,8 @@ TEST(lsp_core_stdlib_module_completion) {
       {8, 20, {"add"}, {"sin", "find"}},
       // A variable named like a module is a method receiver.
       {9, 14, {"find", "parse_date"}, {"now", "sleep"}},
+      // `call time.` still resolves to the module, as `call time.now` does.
+      {10, 19, {"now", "sleep"}, {"find"}},
   };
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     char *completion =
@@ -1824,21 +1827,6 @@ TEST(lsp_core_stdlib_module_completion) {
     }
     free(completion);
   }
-
-  // `call time.` resolves to the module only where no variable shadows it.
-  // An edit that fails to parse keeps the last parsed symbols, so parse a
-  // document without a `time` binding first.
-  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", "set a to 1\n"));
-  free(lsp_read_diagnostics_with_message(NULL, 6));
-  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
-                             "set a to 1\nset b to call time.\n"));
-  free(lsp_read_diagnostics_with_message(NULL, 6));
-  char *completion = lsp_completion(g_ctx, 1, 19);
-  ASSERT_PTR_NOT_NULL(completion);
-  ASSERT_TRUE(response_has_label(completion, "now"));
-  ASSERT_TRUE(response_has_label(completion, "sleep"));
-  ASSERT_FALSE(response_has_label(completion, "find"));
-  free(completion);
 }
 
 TEST(lsp_core_stdlib_signature_help_in_chains_and_incomplete_calls) {
