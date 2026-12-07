@@ -4,8 +4,8 @@ This document outlines the planned features and release schedule for Kronos.
 
 ## Current Status
 
-**Current Version:** 0.5.2-beta
-**Status:** ✅ Completed - Website runtime migration
+**Current Version:** 0.6.0
+**Status:** ✅ Completed - Core runtime beta
 
 ### What's Available Now
 
@@ -389,8 +389,8 @@ This document outlines the planned features and release schedule for Kronos.
 
 ### Version 0.6.0: "Core Runtime Beta"
 
-**Target:** Q3 2026
-**Status:** 📋 Planned
+**Applied:** Q3 2026
+**Status:** ✅ Completed
 
 #### Scope
 

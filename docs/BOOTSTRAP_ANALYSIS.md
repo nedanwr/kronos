@@ -18,7 +18,7 @@ These are different goals. With the current language surface, Kronos is now comf
 
 ## Current State
 
-Kronos is currently tracked as **0.5.2-beta**, with the website runtime migration complete.
+Kronos is currently tracked as **0.6.0**, with the website runtime migration complete.
 
 The implementation remains centered on a C toolchain:
 
@@ -278,7 +278,7 @@ There are also over 100 passing integration programs, over 60 failing/error inte
 
 ## Conclusion
 
-**Hosted self-compiler:** Feasible now on the current 0.5.x language surface.
+**Hosted self-compiler:** Feasible now on the current 0.6.0 language surface.
 
 **Autonomous bootstrap:** Still blocked until Kronos can either load reusable compiler artifacts or orchestrate an external native toolchain.
 

@@ -58,7 +58,7 @@
 
 // Version information
 #define KRONOS_VERSION_MAJOR 0
-#define KRONOS_VERSION_MINOR 4
+#define KRONOS_VERSION_MINOR 6
 #define KRONOS_VERSION_PATCH 0
 #define KRONOS_VERSION_STRING "0.6.0"
 

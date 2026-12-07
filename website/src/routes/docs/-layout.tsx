@@ -30,7 +30,7 @@ export function DocsShell({
         banner: (
           <div className="mb-4 rounded-lg border border-[#F59E0B]/20 bg-[#F59E0B]/5 p-3">
             <p className="text-xs text-[#9CA3AF]">
-              <span className="font-medium text-[#F59E0B]">v0.5.x</span> —
+              <span className="font-medium text-[#F59E0B]">v0.6.x</span> —
               Documentation
             </p>
           </div>

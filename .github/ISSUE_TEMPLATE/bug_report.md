@@ -35,7 +35,7 @@ If applicable, provide a minimal code example that reproduces the issue:
 ## Environment
 
 - **OS**: [e.g., macOS 14.0, Ubuntu 22.04, Windows 11]
-- **Kronos Version**: [e.g., 0.4.0, commit hash]
+- **Kronos Version**: [e.g., 0.6.0, commit hash]
 - **Compiler**: [e.g., GCC 11.0, Clang 15.0]
 
 ## Error Message

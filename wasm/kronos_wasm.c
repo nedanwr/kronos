@@ -346,10 +346,10 @@ int kronos_wasm_reset(void) {
 /**
  * @brief Get the Kronos version string
  *
- * @return Version string (e.g., "0.4.5")
+ * @return Version string (e.g., "0.6.0")
  */
 EMSCRIPTEN_KEEPALIVE
-const char *kronos_wasm_version(void) { return "0.4.5"; }
+const char *kronos_wasm_version(void) { return "0.6.0"; }
 
 // Main function (required by Emscripten but not used)
 int main(void) {
