@@ -207,8 +207,21 @@ const LspBuiltin *lsp_builtin_find(const char *name) {
                  builtin_name_compare);
 }
 
+static bool has_file_module_import(const char *name) {
+  for (const ImportedModule *mod = g_doc ? g_doc->imported_modules : NULL; mod;
+       mod = mod->next) {
+    if (mod->file_path && mod->name && strcmp(mod->name, name) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool lsp_is_builtin_module(const char *name) {
-  return lsp_builtin_module_description(name) != NULL;
+  // Like the VM, an explicitly imported file module owns its name, even a
+  // reserved one such as `json`.
+  return lsp_builtin_module_description(name) != NULL &&
+         !has_file_module_import(name);
 }
 
 const char *lsp_builtin_module_description(const char *name) {

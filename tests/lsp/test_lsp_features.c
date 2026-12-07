@@ -697,6 +697,35 @@ TEST(lsp_method_chaining_completion_signature_hover_and_diagnostics) {
   free(hover);
 }
 
+TEST(lsp_file_import_owns_reserved_module_name) {
+  // The VM dispatches `json.*` to an explicitly imported file module.
+  const char *code =
+      "import json from \"tests/integration/pass/test_json_module.kr\"\n"
+      "set result to call json.parse_json with \"[1, 2]\"\n"
+      "print result\n";
+  ASSERT_TRUE(lsp_did_open(g_ctx, "file:///test.kr", code));
+
+  lsp_test_sleep_ms(100);
+  char *diag = lsp_read_diagnostics_with_message(NULL, 6);
+  ASSERT_PTR_NOT_NULL(diag);
+  ASSERT_TRUE(lsp_is_valid_json(diag));
+  ASSERT_TRUE(lsp_response_contains(diag, "\"diagnostics\":[]"));
+  free(diag);
+
+  char *hover = lsp_hover(g_ctx, 1, 25);
+  ASSERT_PTR_NOT_NULL(hover);
+  ASSERT_TRUE(lsp_is_valid_json(hover));
+  ASSERT_TRUE(lsp_response_contains(hover, "**function** `json.parse_json`"));
+  ASSERT_FALSE(lsp_response_contains(hover, "Parse JSON text"));
+  free(hover);
+
+  char *signature = lsp_signature_help(g_ctx, 1, 45);
+  ASSERT_PTR_NOT_NULL(signature);
+  ASSERT_TRUE(lsp_is_valid_json(signature));
+  ASSERT_FALSE(lsp_response_contains(signature, "Parse JSON text"));
+  free(signature);
+}
+
 TEST(lsp_exit_requests_and_edit_recovery) {
   // Exit is a runtime request. Opening or editing it must not halt the LSP.
   const char *sources[] = {

@@ -309,3 +309,27 @@ TEST(lsp_builtins_resolution_follows_runtime_dispatch) {
   ASSERT_PTR_NULL(lsp_resolve_builtin_call("math.missing", NULL));
   ASSERT_PTR_NULL(lsp_resolve_builtin_call(NULL, NULL));
 }
+
+/* An explicit file import owns a reserved module name, as in the VM. */
+TEST(lsp_builtins_file_import_owns_module_name) {
+  ImportedModule builtin_import = {"math", NULL, NULL, NULL};
+  ImportedModule file_import = {"json", "json_module.kr", NULL,
+                                &builtin_import};
+  DocumentState doc = {0};
+  doc.imported_modules = &file_import;
+  DocumentState *saved = g_doc;
+  g_doc = &doc;
+
+  ASSERT_FALSE(lsp_is_builtin_module("json"));
+  ASSERT_PTR_NOT_NULL(lsp_builtin_module_description("json"));
+  ASSERT_FALSE(lsp_builtin_module_prefix("json.parse_json", NULL));
+  ASSERT_PTR_NULL(lsp_builtin_find_qualified("json.parse_json"));
+  ASSERT_PTR_NULL(lsp_resolve_builtin_call("json.parse_json", NULL));
+  // Plain `import math` keeps the built-in, with strict membership.
+  ASSERT_TRUE(lsp_is_builtin_module("math"));
+  ASSERT_TRUE(lsp_resolve_builtin_call("math.sqrt", NULL) ==
+              lsp_builtin_find("sqrt"));
+  ASSERT_PTR_NULL(lsp_resolve_builtin_call("math.parse_json", NULL));
+
+  g_doc = saved;
+}
