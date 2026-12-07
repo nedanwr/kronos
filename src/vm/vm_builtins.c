@@ -2273,8 +2273,10 @@ static bool json_buffer_append(JsonBuffer *buffer, const char *text,
 }
 
 static void json_skip_space(JsonParser *parser) {
+  /* JSON whitespace is exactly space, tab, LF, and CR (RFC 8259). */
   while (parser->cursor < parser->end &&
-         isspace((unsigned char)*parser->cursor))
+         (*parser->cursor == ' ' || *parser->cursor == '\t' ||
+          *parser->cursor == '\n' || *parser->cursor == '\r'))
     parser->cursor++;
 }
 
