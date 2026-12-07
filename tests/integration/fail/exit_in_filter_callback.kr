@@ -1,0 +1,7 @@
+# exit with a non-zero status inside a filter callback ends the program with
+# that status instead of an internal stack error.
+import os
+
+set numbers to list 1, 2, 3
+set kept to call filter with numbers, function with x: call os.exit with 3
+print "unreachable"

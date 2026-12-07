@@ -854,8 +854,17 @@ TEST(vm_core_stdlib_exit_requests_clean_halt) {
       "import os\ncall os.exit with 0\nset unreachable to true\n",
       "import os\ncall os.exit with 7\nset unreachable to true\n",
       "import os\ncall os.exit with 255\nset unreachable to true\n",
+      // Exit inside a list callback must not pop a missing callback result.
+      "import os\nset xs to call map with (list 1, 2), function with x: "
+      "call os.exit with 3\nset unreachable to true\n",
+      "import os\nset xs to call filter with (list 1, 2), function with x: "
+      "call os.exit with 4\nset unreachable to true\n",
+      "import os\nfunction bail with x:\n    set tmp to list x\n"
+      "    call os.exit with 5\n"
+      "set xs to call map with (list 1, 2), function with x: call bail with x\n"
+      "set unreachable to true\n",
   };
-  const int statuses[] = {0, 0, 7, 255};
+  const int statuses[] = {0, 0, 7, 255, 3, 4, 5};
   for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
     size_t before = gc_get_object_count();
     KronosVM *vm = vm_new();

@@ -1,0 +1,12 @@
+# exit inside a map or filter callback stops the program cleanly, even when
+# it fires from a function the callback calls.
+import os
+
+function bail with x:
+    set scratch to list x, x
+    call os.exit with 0
+
+set numbers to list 1, 2, 3
+set kept to call filter with numbers, function with x: return x is greater than 1
+set mapped to call map with kept, function with x: call bail with x
+raise RuntimeError "exit did not stop map"
