@@ -211,10 +211,13 @@ jobs:
         run: |
           file_list=$(find . -name "*.c" -o -name "*.h" -o -name "*.kr")
           for f in $file_list; do
-            if ! file "$f" | grep -q "ASCII\|UTF-8"; then
-              echo "Error: $f has incorrect encoding"
-              exit 1
-            fi
+            case "$(file -b --mime-encoding "$f")" in
+              us-ascii|utf-8) ;;
+              *)
+                echo "Error: $f has incorrect encoding"
+                exit 1
+                ;;
+            esac
           done
           echo "✓ All files have correct encoding"
 
