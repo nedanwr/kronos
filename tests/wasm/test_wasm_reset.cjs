@@ -7,7 +7,11 @@ function assertSuccessful(result, context) {
 }
 
 async function main() {
-  const module = await createKronosModule();
+  // Program output reaches stdout through Module.print.
+  const printed = [];
+  const module = await createKronosModule({
+    print: (line) => printed.push(line),
+  });
   const init = module.cwrap("kronos_wasm_init", "number", []);
   const run = module.cwrap("kronos_wasm_run", "string", ["string"]);
   const resetRaw = module.cwrap("kronos_wasm_reset", "number", []);
@@ -71,6 +75,24 @@ async function main() {
   }
   reset();
   assertSuccessful(run("set pi_copy to Pi"), "reset did not clear exit");
+
+  // JavaScript's Date maps years 0-99 to 1900-1999; local-time conversion
+  // must keep them.
+  for (const year of ["0001", "0099", "0100", "2026"]) {
+    printed.length = 0;
+    result = run(
+      "import time\n" +
+        `set stamp to call time.parse_date with "${year}-03-01", "%Y-%m-%d"\n` +
+        'print call time.format_date with stamp, "%m-%d %j"\n' +
+        "print call time.format_date with stamp, \"%Y\"",
+    );
+    assertSuccessful(result, `parse_date rejected year ${year}`);
+    const [monthDay, formattedYear] = printed;
+    if (Number(formattedYear) !== Number(year) || !monthDay?.startsWith("03-01")) {
+      throw new Error(`year ${year} did not round-trip: ${printed.join(" | ")}`);
+    }
+    reset();
+  }
 
   cleanup();
   console.log("WASM reset E2E passed");

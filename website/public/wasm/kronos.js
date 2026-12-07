@@ -94,6 +94,9 @@ var createKronosModule = (() => {
       return locateFile("kronos.wasm");
     }
     function getBinarySync(file) {
+      if (file == wasmBinaryFile && wasmBinary) {
+        return new Uint8Array(wasmBinary);
+      }
       if (readBinary) {
         return readBinary(file);
       }
@@ -2769,6 +2772,38 @@ var createKronosModule = (() => {
       var yday = monthDaysCumulative[date.getMonth()] + date.getDate() - 1;
       return yday;
     };
+    var kronosLocalDate = (year, mon, mday, hour, min, sec) => {
+      var shift = year >= 0 && year < 100 ? 400 : 0;
+      var date = new Date(year + shift, mon, mday, hour, min, sec, 0);
+      if (shift) {
+        date.setFullYear(date.getFullYear() - shift);
+      }
+      return date;
+    };
+    var kronosIsDst = (date) => {
+      var year = date.getFullYear();
+      var winterOffset = kronosLocalDate(
+        year,
+        0,
+        1,
+        0,
+        0,
+        0
+      ).getTimezoneOffset();
+      var summerOffset = kronosLocalDate(
+        year,
+        6,
+        1,
+        0,
+        0,
+        0
+      ).getTimezoneOffset();
+      return {
+        any: summerOffset != winterOffset,
+        dstOffset: Math.min(winterOffset, summerOffset),
+        nonDstOffset: Math.max(winterOffset, summerOffset),
+      };
+    };
     var INT53_MAX = 9007199254740992;
     var INT53_MIN = -9007199254740992;
     var bigintToI53Checked = (num) =>
@@ -2789,46 +2824,31 @@ var createKronosModule = (() => {
       var yday = ydayFromDate(date) | 0;
       HEAP32[(tmPtr + 28) >> 2] = yday;
       HEAP32[(tmPtr + 36) >> 2] = -(date.getTimezoneOffset() * 60);
-      var start = new Date(date.getFullYear(), 0, 1);
-      var summerOffset = new Date(date.getFullYear(), 6, 1).getTimezoneOffset();
-      var winterOffset = start.getTimezoneOffset();
-      var dst =
-        (summerOffset != winterOffset &&
-          date.getTimezoneOffset() == Math.min(winterOffset, summerOffset)) | 0;
+      var zone = kronosIsDst(date);
+      var dst = (zone.any && date.getTimezoneOffset() == zone.dstOffset) | 0;
       HEAP32[(tmPtr + 32) >> 2] = dst;
       return 0;
     }
     var __mktime_js = function (tmPtr) {
       var ret = (() => {
-        var date = new Date(
+        var date = kronosLocalDate(
           HEAP32[(tmPtr + 20) >> 2] + 1900,
           HEAP32[(tmPtr + 16) >> 2],
           HEAP32[(tmPtr + 12) >> 2],
           HEAP32[(tmPtr + 8) >> 2],
           HEAP32[(tmPtr + 4) >> 2],
-          HEAP32[tmPtr >> 2],
-          0
+          HEAP32[tmPtr >> 2]
         );
         if (isNaN(date.getTime())) {
           return -1;
         }
         var dst = HEAP32[(tmPtr + 32) >> 2];
         var guessedOffset = date.getTimezoneOffset();
-        var start = new Date(date.getFullYear(), 0, 1);
-        var summerOffset = new Date(
-          date.getFullYear(),
-          6,
-          1
-        ).getTimezoneOffset();
-        var winterOffset = start.getTimezoneOffset();
-        var dstOffset = Math.min(winterOffset, summerOffset);
+        var zone = kronosIsDst(date);
         if (dst < 0) {
-          dst = Number(
-            summerOffset != winterOffset && dstOffset == guessedOffset
-          );
-        } else if (dst > 0 != (dstOffset == guessedOffset)) {
-          var nonDstOffset = Math.max(winterOffset, summerOffset);
-          var trueOffset = dst > 0 ? dstOffset : nonDstOffset;
+          dst = Number(zone.any && zone.dstOffset == guessedOffset);
+        } else if (dst > 0 != (zone.dstOffset == guessedOffset)) {
+          var trueOffset = dst > 0 ? zone.dstOffset : zone.nonDstOffset;
           date.setTime(date.getTime() + (trueOffset - guessedOffset) * 6e4);
           if (isNaN(date.getTime())) {
             return -1;
@@ -2843,7 +2863,7 @@ var createKronosModule = (() => {
         HEAP32[(tmPtr + 8) >> 2] = date.getHours();
         HEAP32[(tmPtr + 12) >> 2] = date.getDate();
         HEAP32[(tmPtr + 16) >> 2] = date.getMonth();
-        HEAP32[(tmPtr + 20) >> 2] = date.getYear();
+        HEAP32[(tmPtr + 20) >> 2] = date.getFullYear() - 1900;
         return date.getTime() / 1e3;
       })();
       return BigInt(ret);
@@ -3135,6 +3155,7 @@ var createKronosModule = (() => {
       if (Module["noExitRuntime"]) noExitRuntime = Module["noExitRuntime"];
       if (Module["print"]) out = Module["print"];
       if (Module["printErr"]) err = Module["printErr"];
+      if (Module["wasmBinary"]) wasmBinary = Module["wasmBinary"];
       if (Module["arguments"]) programArgs = Module["arguments"];
       if (Module["thisProgram"]) thisProgram = Module["thisProgram"];
       var preInit = Module["preInit"];
