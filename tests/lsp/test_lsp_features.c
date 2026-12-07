@@ -1797,6 +1797,10 @@ TEST(lsp_core_stdlib_module_completion) {
   }
 
   // `call time.` resolves to the module only where no variable shadows it.
+  // An edit that fails to parse keeps the last parsed symbols, so parse a
+  // document without a `time` binding first.
+  ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr", "set a to 1\n"));
+  free(lsp_read_diagnostics_with_message(NULL, 6));
   ASSERT_TRUE(lsp_did_change(g_ctx, "file:///test.kr",
                              "set a to 1\nset b to call time.\n"));
   free(lsp_read_diagnostics_with_message(NULL, 6));
@@ -1834,7 +1838,8 @@ TEST(lsp_core_stdlib_signature_help_in_chains_and_incomplete_calls) {
       {3, 47, "math.sin(number)", "\"activeParameter\":0"},
       // Variadic parameters stay active for extra arguments.
       {4, 38, "zip(list1, list2, ...lists)", "\"activeParameter\":2"},
-      // Excess arguments to fixed-arity functions highlight nothing.
+      // Excess arguments to fixed-arity functions report the counted slot,
+      // which lies past the parameter list.
       {5, 40, "format_date(timestamp, format)", "\"activeParameter\":2"},
       // A method call inside a traditional call wins over the outer call.
       {6, 40, "find(substring)", "\"activeParameter\":0"},
