@@ -2,11 +2,14 @@ name: Kronos CI
 permissions:
   contents: read
 
+# - push to develop: every update to the working branch (direct pushes and merged PRs)
+# - PRs into develop: feature/fix/etc. branches
+# - PRs into main: develop -> main release PRs
 on:
   push:
-    branches: [main, develop]
+    branches: [develop]
   pull_request:
-    branches: [main, develop]
+    branches: [develop, main]
 
 jobs:
   unit-tests:
@@ -71,6 +74,18 @@ jobs:
           test -f ./kronos
           echo "✓ Kronos binary created"
 
+      - name: Test portable dates through the CLI
+        run: make test-date
+
+      - name: Test JSON parsing through the CLI
+        run: make test-json
+
+      - name: Test rfind through the CLI with timeouts
+        run: make test-rfind
+
+      - name: Test exit statuses and halt behavior through the CLI
+        run: make test-exit
+
       - name: Run passing integration tests
         run: |
           for test_file in tests/integration/pass/*.kr; do
@@ -100,6 +115,24 @@ jobs:
           ./kronos examples/variables.kr
           ./kronos examples/functions.kr
           echo "✓ Example files run successfully"
+
+  windows-date-tests:
+    name: Windows Date VM Tests (UCRT64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            gperf
+            python
+            mingw-w64-ucrt-x86_64-gcc
+      - name: Build and run date parsing on the Windows CRT
+        shell: msys2 {0}
+        run: make test-date-native CC=gcc EXEEXT=.exe LDFLAGS="-lm -pthread"
 
   lsp-tests:
     name: LSP Tests
@@ -169,10 +202,13 @@ jobs:
         run: |
           file_list=$(find . -name "*.c" -o -name "*.h" -o -name "*.kr")
           for f in $file_list; do
-            if ! file "$f" | grep -q "ASCII\|UTF-8"; then
-              echo "Error: $f has incorrect encoding"
-              exit 1
-            fi
+            case "$(file -b --mime-encoding "$f")" in
+              us-ascii|utf-8) ;;
+              *)
+                echo "Error: $f has incorrect encoding"
+                exit 1
+                ;;
+            esac
           done
           echo "✓ All files have correct encoding"
 

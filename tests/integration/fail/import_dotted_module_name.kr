@@ -1,0 +1,2 @@
+# Module names are single identifiers; dotted names are rejected.
+import utils.helpers from "utils.kr"

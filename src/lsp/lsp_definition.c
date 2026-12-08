@@ -70,8 +70,8 @@ void handle_definition(const char *id, const char *body) {
     module_name[module_len] = '\0';
     const char *func_name = dot + 1;
 
-    // Check if it's a built-in module (math, regex)
-    if (strcmp(module_name, "math") == 0 || strcmp(module_name, "regex") == 0) {
+    // Built-in modules have no source files.
+    if (lsp_is_builtin_module(module_name)) {
       // Built-in modules don't have source files - return null
       free(module_name);
       free(word);
@@ -88,54 +88,47 @@ void handle_definition(const char *id, const char *body) {
     }
 
     // Find the module in imported modules
-    ImportedModule *mod = g_doc->imported_modules;
-    while (mod) {
-      if (mod->name && strcmp(mod->name, module_name) == 0) {
-        // Load exports if needed
-        if (!mod->exports && mod->file_path) {
-          mod->exports = load_module_exports(mod->file_path);
-        }
+    ImportedModule *mod =
+        lsp_find_imported_module(module_name, strlen(module_name));
+    if (mod) {
+      // Find the function in exports
+      Symbol *func_sym = lsp_imported_module_exports(mod);
+      while (func_sym) {
+        if (func_sym->type == SYMBOL_FUNCTION &&
+            strcmp(func_sym->name, func_name) == 0) {
+          // Found the function - return definition location
+          // Convert file path to URI format (file://)
+          char *file_uri = malloc(strlen(mod->file_path) + 8);
+          if (file_uri) {
+            snprintf(file_uri, strlen(mod->file_path) + 8, "file://%s",
+                     mod->file_path);
+            char escaped_uri[LSP_PATTERN_BUFFER_SIZE];
+            json_escape(file_uri, escaped_uri, sizeof(escaped_uri));
 
-        // Find the function in exports
-        Symbol *func_sym = mod->exports;
-        while (func_sym) {
-          if (func_sym->type == SYMBOL_FUNCTION &&
-              strcmp(func_sym->name, func_name) == 0) {
-            // Found the function - return definition location
-            // Convert file path to URI format (file://)
-            char *file_uri = malloc(strlen(mod->file_path) + 8);
-            if (file_uri) {
-              snprintf(file_uri, strlen(mod->file_path) + 8, "file://%s",
-                       mod->file_path);
-              char escaped_uri[LSP_PATTERN_BUFFER_SIZE];
-              json_escape(file_uri, escaped_uri, sizeof(escaped_uri));
+            char result[LSP_ERROR_MSG_SIZE];
+            // Use approximate position (line 1, col 1) since we don't track exact positions
+            snprintf(
+                result, sizeof(result),
+                "{\"uri\":\"%s\",\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
+                "\"end\":{\"line\":%zu,\"character\":%zu}}}",
+                escaped_uri, func_sym->line - 1, func_sym->column - 1,
+                func_sym->line - 1, func_sym->column - 1 + strlen(func_sym->name));
 
-              char result[LSP_ERROR_MSG_SIZE];
-              // Use approximate position (line 1, col 1) since we don't track exact positions
-              snprintf(
-                  result, sizeof(result),
-                  "{\"uri\":\"%s\",\"range\":{\"start\":{\"line\":%zu,\"character\":%zu},"
-                  "\"end\":{\"line\":%zu,\"character\":%zu}}}",
-                  escaped_uri, func_sym->line - 1, func_sym->column - 1,
-                  func_sym->line - 1, func_sym->column - 1 + strlen(func_sym->name));
-
-              free(file_uri);
-              free(module_name);
-              free(word);
-              send_response(id, result);
-              return;
-            }
-            break;
+            free(file_uri);
+            free(module_name);
+            free(word);
+            send_response(id, result);
+            return;
           }
-          func_sym = func_sym->next;
+          break;
         }
-        // Function not found in module
-        free(module_name);
-        free(word);
-        send_response(id, "null");
-        return;
+        func_sym = func_sym->next;
       }
-      mod = mod->next;
+      // Function not found in module
+      free(module_name);
+      free(word);
+      send_response(id, "null");
+      return;
     }
 
     // Module not found

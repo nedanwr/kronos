@@ -1,0 +1,2 @@
+# JSON whitespace excludes form feed and vertical tab; isspace() must not be used.
+print call parse_json with "[1]"

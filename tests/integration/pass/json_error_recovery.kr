@@ -1,0 +1,16 @@
+# JSON errors must be catchable and leave the VM ready for the next parse.
+import json
+let caught to 0
+set inputs to list "[1", "{\"x\"", "[{\"x\":[1,2,3]},\"unfinished\\"
+for input in inputs:
+    try:
+        call json.parse_json with input
+    catch err:
+        if err.starts_with("Invalid JSON:"):
+            let caught to caught plus 1
+if caught is not equal 3:
+    raise "Expected three controlled JSON errors"
+set output to "[1,true,null,\"ok\"]".parse_json().to_json()
+if output is not equal "[1,true,null,\"ok\"]":
+    raise "JSON round trip changed the value"
+print "JSON recovery passed"

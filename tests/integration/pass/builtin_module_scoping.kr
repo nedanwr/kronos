@@ -1,0 +1,15 @@
+# Qualified built-in calls resolve only members of the named module.
+import json
+import math
+set value to call math.sin with 0
+if value is not equal 0:
+    raise "math.sin should resolve"
+let caught to false
+try:
+    call json.sin with 0
+catch err:
+    if err.contains("not found in module 'json'"):
+        let caught to true
+if not caught:
+    raise "json.sin should be rejected"
+print "built-in module scoping passed"

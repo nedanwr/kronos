@@ -18,9 +18,11 @@ Restart your editor (VSCode/Cursor/Windsurf).
 ## Features
 
 - Syntax highlighting
-- Real-time error detection
-- Keyword + symbol autocomplete
-- Signature help
+- Real-time error detection, including argument-count and receiver-type errors for built-in calls
+- Keyword, symbol, and built-in autocomplete
+- Module completion after `math.`, `string.`, and other modules, including imported files
+- Method completion after `value.`, filtered by the value's type when it is known
+- Signature help and hover for built-in functions in direct, module-qualified, and method calls
 - Inlay hints
 - Semantic token highlighting
 - Call hierarchy
@@ -111,3 +113,20 @@ Editor → Extension → kronos-lsp → Parser → Diagnostics
 ```
 
 The LSP server (`src/lsp/`) provides real-time diagnostics, completions, definitions/references, hover, signature help, inlay hints, call hierarchy, semantic tokens, and folding ranges.
+
+### Built-in functions
+
+Signature help, hover, and completion show each built-in function's parameters, return type, and module. Method calls omit the receiver. For example, `text.find(` shows `find(substring)`, and hovering `find` explains that `text` is passed as the first argument. Optional parameters are shown in brackets, such as `exit([code])`, and repeated parameters with `...`, such as `zip(list1, list2, ...lists)`.
+
+Diagnostics report wrong argument counts for direct, module-qualified, and method calls. They also report receivers of the wrong type when the type is known: a literal, an immutable or annotated variable, or the result of a built-in earlier in the chain. Mutable variables and parameters can hold any type, so the editor does not guess their receiver type.
+
+The editor resolves calls the same way the runtime does. A user-defined function replaces a built-in with the same name, and a module-qualified call always uses the built-in.
+
+Completion after a dot depends on what precedes it:
+
+| Before the dot | Suggestions |
+| --- | --- |
+| Built-in module, such as `call math.` | That module's functions |
+| Imported file module, such as `call utils.` | The module's exported functions |
+| Value of known type, such as `"text".` or `items.` | Functions that accept that type, plus your own functions |
+| Value of unknown type | All functions that take at least one argument |

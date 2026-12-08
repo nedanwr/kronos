@@ -4,8 +4,8 @@ This document outlines the planned features and release schedule for Kronos.
 
 ## Current Status
 
-**Current Version:** 0.5.2-beta
-**Status:** ✅ Completed - Website runtime migration
+**Current Version:** 0.6.0
+**Status:** ✅ Completed - Core runtime beta
 
 ### What's Available Now
 
@@ -389,31 +389,34 @@ This document outlines the planned features and release schedule for Kronos.
 
 ### Version 0.6.0: "Core Runtime Beta"
 
-**Target:** Q3 2026
-**Status:** 📋 Planned
+**Applied:** Q3 2026
+**Status:** ✅ Completed
 
 #### Scope
 
-- **Core Standard Library Completion (Beta)** - Stabilize the modules required for 1.0 language adoption
+- ✅ **Core Standard Library Completion (Beta)** - Runtime functions, editor support, and native Windows date validation implemented
   - **Math:** `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `log()`, `log10()`, `exp()`, `cbrt()`
   - **String:** `find()`, `rfind()`, `count()`, `capitalize()`, `title()`
   - **Date/Time:** `now()`, `format_date()`, `parse_date()`, `sleep()`
+    - `parse_date()` shares strict numeric formats and local-time validation across native platforms. See the [date API](website/content/docs/api/runtime-functions.mdx) for supported directives, DST behavior, and timestamp limits.
+    - Windows VM tests pass natively in the UCRT64 CI job, including the CRT's timestamp range boundaries. The full Windows CLI/REPL port remains incomplete.
   - **Collections:** `zip()`, `enumerate()`, `any()`, `all()`, `sum()`
   - **System:** `exit()`, `args()`, `env()`
   - **JSON:** `parse_json()`, `to_json()`
   - **Modules in scope:** `math`, `string`, `os`, `json`, `time`, `collections`, `regex`
+  - **Editor support:** Signature help, hover, argument-count and receiver-type diagnostics, inlay hints, and module and method completion cover every built-in in direct, module-qualified, and method calls. Method signatures omit the receiver, and method completion is filtered by the receiver's type when it is known. Unit tests check the editor metadata against the runtime.
 
-- **Method Chaining (Beta)** - Fluent API support with parser/runtime hardening
+- ✅ **Method Chaining (Beta)** - Fluent API support with parser/runtime and LSP hardening (completed)
 
   ```kronos
   set result to text.uppercase().trim().split(" ")
   set processed to list 1, 2, 3.filter(function with x: return x is greater than 2).map(function with x: return x times 2)
   ```
 
-- **Baseline Optimizations (Beta)** - Safe optimizations targeted for 1.0
-  - Bytecode optimization passes
-  - Constant folding
-  - Dead code elimination
+- ✅ **Baseline Optimizations (Beta)** - Safe compile-time optimizations targeted for 1.0 (completed)
+  - Dedicated optimization pass framework integrated with bytecode emission
+  - Constant folding for literal arithmetic, comparisons, boolean operations, unary operations, and string concatenation
+  - Dead code elimination after guaranteed `return`, `raise`, `break`, and `continue` terminators across nested statement blocks
 
 ---
 
@@ -461,6 +464,31 @@ This document outlines the planned features and release schedule for Kronos.
 
 - **CLI Utilities (Beta)** - `parse_args()` and argument parsing utilities used by tooling
 
+- **Loop-Body Binding Semantics** - Settle how `set` behaves inside loop bodies before the 1.0 spec lock
+  - Today, `set` inside a `for` body fails on the second iteration with "Cannot reassign immutable variable", forcing `let` for per-iteration values
+  - Each iteration should get a fresh scope so immutable per-iteration bindings work as expected
+  - Add integration tests and LSP diagnostics covering the chosen semantics
+
+- **Benchmark Runner (Beta)** - Track performance over time
+
+  ```bash
+  kronos bench
+  kronos bench --compare baseline.json
+  ```
+
+  - Benchmark scripts live in `tests/benchmarks/` with small committed datasets for CI
+  - Large local datasets are supported but not required for CI
+  - Results report wall time, throughput, and peak memory, and flag regressions against a stored baseline
+
+- **Profiler (Beta)** - Per-function and per-builtin timing
+
+  ```bash
+  kronos --profile script.kr
+  ```
+
+  - Reports time and call counts for user functions and built-ins
+  - Provides the data needed for profile-guided optimization in 0.8.0
+
 ---
 
 ### Version 0.8.0: "Concurrency & Ecosystem Beta"
@@ -488,6 +516,33 @@ This document outlines the planned features and release schedule for Kronos.
   - **CSV:** `read_csv()`, `write_csv()`, `parse_csv()`, `to_csv()`
   - **Crypto:** `sha256()`, `sha512()`, `random_bytes()`, `secure_random_int()`
   - **Crypto (legacy/checksum only):** `md5()`, `sha1()` (insecure for password hashing/signatures)
+
+- **Streaming File I/O (Beta)** - Process files larger than memory
+  - File handles: `open_file()`, `read_line()`, `read_chunk()`, `write()`, `close()`
+  - Lazy line iteration: `for line in call open_file with "data.ndjson":` holds one line in memory at a time
+  - Handles are closed automatically when their reference count drops to zero, and explicitly via `close()`
+  - `read_csv()` and newline-delimited JSON parsing build on the same streaming reader
+  - Goal: parse a 36.5 GB newline-delimited JSON file with peak memory bounded by the longest line, not the file size
+
+  ```kronos
+  import json
+  set file to call open_file with "events.ndjson"
+  for line in file:
+      let event to call json.parse_json with line
+  ```
+
+- **Iterator Protocol (Beta)** - One mechanism for anything a `for` loop can consume
+  - File handles, ranges, `enumerate()`, `zip()`, and CSV readers produce values on demand through a shared protocol instead of special cases in the VM
+  - Designed together with Streaming File I/O
+
+- **JSON Parsing Performance** - Raise `json.parse_json` throughput
+  - Current baseline: about 90 MB/s, about 89% of run time when parsing newline-delimited JSON
+  - Reduce allocations per value, including interning repeated object keys
+  - Measured with the benchmark runner
+
+- **Parallel Data Processing Example** - Streaming reader feeding parser workers over channels
+  - Demonstrates concurrency and streaming I/O together
+  - Shipped as a documented example and benchmark
 
 - **Package Manager (Beta)** - Install and manage packages
 

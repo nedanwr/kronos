@@ -1,0 +1,17 @@
+let caught to 0
+for i in range 1 to 2000:
+    try:
+        call zip with [1, 2], [3, 4], 5
+    catch err:
+        if err.contains("requires list arguments"):
+            let caught to caught plus 1
+if caught is not equal 2000:
+    raise "Every non-list zip argument must raise a type error"
+set pairs to call zip with [1, 2], ["a", "b"]
+set pair_count to call len with pairs
+if pair_count is not equal 2:
+    raise "Zip must still work after caught type errors"
+set marker to 7
+if marker plus 1 is not equal 8:
+    raise "Caught zip errors must leave the stack balanced"
+print "zip stack passed"

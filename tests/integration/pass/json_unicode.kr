@@ -1,0 +1,26 @@
+import json
+set emoji to call parse_json with "\"\\uD83D\\uDE00\""
+if emoji is not equal "😀":
+    raise "Surrogate pair did not decode to UTF-8"
+set music to call json.parse_json with "\"\\uD834\\uDD1E\""
+if music is not equal "𝄞":
+    raise "Musical symbol did not decode to UTF-8"
+set document to "{\"\\uD83D\\uDE00\":[\"\\uD834\\uDD1E\",\"\\uDBFF\\uDFFF\"]}".parse_json()
+set symbols to document at "😀"
+set first to symbols at 0
+if first is not equal music:
+    raise "Unicode object key or nested value changed"
+if document.to_json().parse_json() is not equal document:
+    raise "Unicode round trip changed the value"
+let caught to 0
+for input in ["\"\\uD800\"", "\"\\uDC00\"", "\"\\uDE00\\uD83D\"", "\"\\uD83D\\uDE"]:
+    try:
+        call json.parse_json with input
+    catch err:
+        if err.starts_with("Invalid JSON:"):
+            let caught to caught plus 1
+if caught is not equal 4:
+    raise "Expected four controlled Unicode errors"
+if "\"\\ud83d\\ude00\"".parse_json() is not equal emoji:
+    raise "Parsing failed after caught Unicode errors"
+print "JSON Unicode passed"

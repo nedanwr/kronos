@@ -61,6 +61,8 @@ import math_utils from "lib/math_utils.kr"
 import helpers from "./helpers.kr"
 ```
 
+Module names must be a single identifier. Dotted names such as `import utils.helpers` are a parse error; express nesting in the file path instead (`import helpers from "utils/helpers.kr"`).
+
 ### Module File Execution
 
 When a module is imported, the entire module file is executed in its own VM context. This means:

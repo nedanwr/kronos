@@ -31,6 +31,10 @@
 // Global VM instance for WASM
 static KronosVM *g_wasm_vm = NULL;
 
+// Whether this module holds a runtime reference (independent of the VM, which
+// can be missing after a failed reset)
+static int g_runtime_active = 0;
+
 // Output capture buffer
 #define OUTPUT_BUFFER_SIZE (64 * 1024) // 64KB output buffer
 static char g_output_buffer[OUTPUT_BUFFER_SIZE];
@@ -107,11 +111,15 @@ int kronos_wasm_init(void) {
     return 1;
   }
 
-  runtime_init();
-  g_wasm_vm = vm_new();
+  if (!g_runtime_active) {
+    runtime_init();
+    g_runtime_active = 1;
+  }
 
+  g_wasm_vm = vm_new();
   if (!g_wasm_vm) {
     runtime_cleanup();
+    g_runtime_active = 0;
     return 0;
   }
 
@@ -139,6 +147,11 @@ int kronos_wasm_init(void) {
  */
 EMSCRIPTEN_KEEPALIVE
 const char *kronos_wasm_run(const char *source) {
+  // Recover from a failed reset by starting from a fresh VM
+  if (!g_wasm_vm && g_runtime_active) {
+    g_wasm_vm = vm_new();
+  }
+
   if (!g_wasm_vm) {
     snprintf(g_error_buffer, ERROR_BUFFER_SIZE,
              "Error: VM not initialized. Call kronos_wasm_init() first.");
@@ -148,6 +161,18 @@ const char *kronos_wasm_run(const char *source) {
   if (!source) {
     snprintf(g_error_buffer, ERROR_BUFFER_SIZE,
              "Error: No source code provided.");
+    return g_error_buffer;
+  }
+
+  // An earlier exit ended this session; reject input until reset replaces the
+  // VM, instead of silently returning empty output.
+  if (g_wasm_vm->exit_requested) {
+    g_output_buffer[0] = '\0';
+    g_output_len = 0;
+    snprintf(g_error_buffer, ERROR_BUFFER_SIZE,
+             "Error: Program exited with status %d; call kronos_wasm_reset() "
+             "to run more code.",
+             g_wasm_vm->exit_code);
     return g_error_buffer;
   }
 
@@ -242,7 +267,7 @@ const char *kronos_wasm_run(const char *source) {
 EMSCRIPTEN_KEEPALIVE
 const char *kronos_wasm_get_error(void) {
   if (!g_wasm_vm) {
-    return "VM not initialized";
+    return g_error_buffer[0] ? g_error_buffer : "VM not initialized";
   }
 
   const char *err = g_wasm_vm->last_error_message;
@@ -267,7 +292,11 @@ void kronos_wasm_cleanup(void) {
   if (g_wasm_vm) {
     vm_free(g_wasm_vm);
     g_wasm_vm = NULL;
+  }
+
+  if (g_runtime_active) {
     runtime_cleanup();
+    g_runtime_active = 0;
   }
 
   g_output_buffer[0] = '\0';
@@ -278,56 +307,49 @@ void kronos_wasm_cleanup(void) {
 /**
  * @brief Reset the VM state without full cleanup
  *
- * Clears all variables and functions but keeps the VM alive.
- * Useful for running multiple independent programs.
+ * Replaces the VM with a freshly initialized instance while keeping the WASM
+ * runtime active. Useful for running multiple independent programs. If a
+ * previous reset failed, this retries creating the VM.
+ *
+ * @return 1 on success, 0 if the runtime is not initialized or the VM could
+ *         not be created (see kronos_wasm_get_error())
  */
 EMSCRIPTEN_KEEPALIVE
-void kronos_wasm_reset(void) {
-  if (g_wasm_vm) {
-    // Clear the VM state
-    vm_clear_stack(g_wasm_vm);
-    vm_clear_error(g_wasm_vm);
+int kronos_wasm_reset(void) {
+  g_error_buffer[0] = '\0';
+  g_output_buffer[0] = '\0';
+  g_output_len = 0;
+  g_warning_buffer[0] = '\0';
+  g_warning_len = 0;
 
-    // Clear global variables
-    for (size_t i = 0; i < g_wasm_vm->global_count; i++) {
-      if (g_wasm_vm->globals[i].name) {
-        free(g_wasm_vm->globals[i].name);
-        g_wasm_vm->globals[i].name = NULL;
-      }
-      if (g_wasm_vm->globals[i].value) {
-        value_release(g_wasm_vm->globals[i].value);
-        g_wasm_vm->globals[i].value = NULL;
-      }
-    }
-    g_wasm_vm->global_count = 0;
-
-    // Clear user-defined functions
-    for (size_t i = 0; i < g_wasm_vm->function_count; i++) {
-      if (g_wasm_vm->functions[i]) {
-        function_free(g_wasm_vm->functions[i]);
-        g_wasm_vm->functions[i] = NULL;
-      }
-    }
-    g_wasm_vm->function_count = 0;
-
-    // Clear function hash table
-    for (size_t i = 0; i < FUNCTIONS_MAX; i++) {
-      g_wasm_vm->function_hash[i] = NULL;
-    }
-
-    // Clear output buffer
-    g_output_buffer[0] = '\0';
-    g_output_len = 0;
+  if (!g_runtime_active) {
+    snprintf(g_error_buffer, ERROR_BUFFER_SIZE,
+             "Failed to reset VM: runtime not initialized");
+    return 0;
   }
+
+  // Discard the previous program's state even if a fresh VM can't be created
+  if (g_wasm_vm) {
+    vm_free(g_wasm_vm);
+  }
+  g_wasm_vm = vm_new();
+
+  if (!g_wasm_vm) {
+    snprintf(g_error_buffer, ERROR_BUFFER_SIZE,
+             "Failed to reset VM: could not allocate a fresh VM");
+    return 0;
+  }
+
+  return 1;
 }
 
 /**
  * @brief Get the Kronos version string
  *
- * @return Version string (e.g., "0.4.5")
+ * @return Version string (e.g., "0.6.0")
  */
 EMSCRIPTEN_KEEPALIVE
-const char *kronos_wasm_version(void) { return "0.4.5"; }
+const char *kronos_wasm_version(void) { return "0.6.0"; }
 
 // Main function (required by Emscripten but not used)
 int main(void) {

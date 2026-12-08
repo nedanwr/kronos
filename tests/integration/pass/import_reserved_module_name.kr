@@ -1,0 +1,8 @@
+# An imported file module named `json` takes precedence over the built-in
+
+import json from "tests/integration/pass/test_json_module.kr"
+
+set result to call json.parse_json with "[1, 2]"
+if result is not equal "file module":
+    raise "Imported file module must own the reserved name `json`"
+print result

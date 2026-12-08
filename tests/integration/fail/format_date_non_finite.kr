@@ -1,0 +1,4 @@
+# Test: format_date rejects a timestamp that is not a finite number
+# Expected: Error: Invalid date value
+set infinity to call exp with 1000
+print (infinity minus infinity).format_date("%Y-%m-%d")

@@ -98,6 +98,27 @@ typedef enum {
   TYPE_NULL
 } ExprType;
 
+/** Bit for an ExprType in LspBuiltin.receiver_types. */
+#define LSP_TYPE_MASK(type) (1u << (unsigned)(type))
+
+/**
+ * Editor metadata for a runtime built-in function.
+ *
+ * Arity is [required_count, param_count], or unbounded when variadic (the last
+ * parameter repeats). Method calls pass the receiver as the first argument.
+ */
+typedef struct {
+  const char *name;         /**< Runtime registry name */
+  const char *module;       /**< Canonical built-in module, or NULL */
+  const char *summary;      /**< One-line description */
+  const char *params[3];    /**< Parameter names */
+  unsigned char param_count;
+  unsigned char required_count;
+  bool variadic;
+  unsigned receiver_types;  /**< Accepted first-argument types; 0 = any */
+  ExprType returns;         /**< Result type, or TYPE_UNKNOWN when it varies */
+} LspBuiltin;
+
 // Forward declarations
 // Global document state - NOTE: Currently only supports single document
 // TODO: Implement multi-document support using hash table keyed by URI
@@ -123,6 +144,8 @@ void free_symbols(Symbol *sym);
 void get_node_position(ASTNode *node, size_t *line, size_t *col);
 void free_imported_modules(ImportedModule *modules);
 bool is_module_imported(const char *module_name);
+ImportedModule *lsp_find_imported_module(const char *name, size_t len);
+Symbol *lsp_imported_module_exports(ImportedModule *mod);
 Symbol *load_module_exports(const char *file_path);
 char *get_module_hover_info(ImportedModule *mod);
 void free_document_state(DocumentState *doc);
@@ -138,7 +161,6 @@ bool find_nth_occurrence(const char *text, const char *varname, size_t n,
 void find_node_position(ASTNode *node, const char *text, const char *pattern,
                         size_t *line, size_t *col);
 bool get_constant_number(ASTNode *node, double *value);
-int get_builtin_arg_count(const char *func_name);
 void find_call_position(const char *text, const char *func_name,
                         size_t *line, size_t *col);
 bool find_call_expression_position(const char *text, const char *func_name,
@@ -157,16 +179,41 @@ bool find_assignment_value_position(const char *text, const char *varname,
                                     size_t *line, size_t *col, size_t *length);
 ASTNode *find_variable_assignment(AST *ast, const char *var_name);
 bool is_loop_variable(Symbol *sym, AST *ast);
-const char *get_module_description(const char *module_name);
 void count_references_in_node(ASTNode *node, void *ctx);
 size_t count_symbol_references(const char *symbol_name, AST *ast);
 size_t count_symbol_references_for_symbol(const Symbol *symbol, AST *ast);
 bool grow_diagnostics_buffer(char **diagnostics, size_t *capacity,
                              size_t pos, size_t needed);
 bool safe_strtoul(const char *str, size_t *out_value);
+const char *lsp_line_offset_to_ptr(const char *line_start, size_t character);
+
+// Built-in metadata (lsp_builtins.c)
+size_t lsp_builtin_count(void);
+const LspBuiltin *lsp_builtin_at(size_t index);
+const LspBuiltin *lsp_builtin_find(const char *name);
+bool lsp_is_builtin_module(const char *name);
+const char *lsp_builtin_module_description(const char *name);
+bool lsp_builtin_module_prefix(const char *qualified_name, size_t *prefix_len);
+const LspBuiltin *lsp_builtin_find_qualified(const char *qualified_name);
+const LspBuiltin *lsp_resolve_builtin_call(const char *name,
+                                           const Symbol *symbols);
+size_t lsp_builtin_min_args(const LspBuiltin *builtin);
+size_t lsp_builtin_max_args(const LspBuiltin *builtin);
+bool lsp_builtin_accepts_arg_count(const LspBuiltin *builtin, size_t count);
+bool lsp_builtin_accepts_receiver(const LspBuiltin *builtin);
+bool lsp_builtin_accepts_type(const LspBuiltin *builtin, ExprType type);
+const char *lsp_expr_type_name(ExprType type);
+void lsp_builtin_describe_types(unsigned mask, char *out, size_t out_size);
+bool lsp_builtin_format_param(const LspBuiltin *builtin, size_t index,
+                              char *out, size_t out_size);
+bool lsp_builtin_format_signature(const LspBuiltin *builtin,
+                                  const char *display_name, bool method,
+                                  char *out, size_t out_size);
 
 // Diagnostics (lsp_diagnostics.c)
 ExprType infer_type_with_ast(ASTNode *node, Symbol *symbols, AST *ast);
+ExprType infer_receiver_type_with_ast(ASTNode *node, Symbol *symbols,
+                                      AST *ast);
 void check_function_calls(AST *ast, const char *text, Symbol *symbols,
                           char **diagnostics, size_t *pos,
                           size_t *remaining, bool *has_diagnostics,

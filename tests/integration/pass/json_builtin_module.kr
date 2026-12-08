@@ -1,0 +1,9 @@
+# Without a file module named `json`, json.* routes to the built-ins
+
+import json
+
+set result to call json.parse_json with "[1, 2]"
+set size to call len with result
+if size is not equal 2:
+    raise "json.parse_json must resolve to the built-in"
+print result

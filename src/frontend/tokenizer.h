@@ -67,6 +67,7 @@ typedef enum {
   TOK_COLON,
   TOK_COMMA,
   TOK_ELLIPSIS,  // ... for variadic parameters
+  TOK_DOT,       // . for postfix method calls
   TOK_LPAREN,
   TOK_RPAREN,
   TOK_LBRACKET,
@@ -76,10 +77,10 @@ typedef enum {
   TOK_NEWLINE,
   TOK_INDENT,
   TOK_EOF,
-} TokenType;
+} KronosTokenType;
 
 typedef struct {
-  TokenType type;
+  KronosTokenType type;
   const char *
       text; // Token text string (nul-terminated).
             //

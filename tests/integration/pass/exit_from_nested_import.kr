@@ -1,0 +1,4 @@
+# exit inside a module imported by another module stops every VM in the
+# import chain, not just the one that called exit and the root.
+import middle from "tests/integration/pass/test_exit_middle_module.kr"
+raise RuntimeError "exit did not stop the importing program"

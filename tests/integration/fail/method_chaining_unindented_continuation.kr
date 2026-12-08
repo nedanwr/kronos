@@ -1,0 +1,4 @@
+# A dot line at the statement's own indentation is not a chain continuation.
+if true:
+    set value to "  text  "
+    .trim()

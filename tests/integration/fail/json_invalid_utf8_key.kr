@@ -1,0 +1,5 @@
+# An invalid UTF-8 map key must not be emitted as JSON.
+# Indexing is byte-based, so this key is the lone lead byte 0xC3. Building it
+# at runtime keeps this source file valid UTF-8 for the encoding check.
+set data to map ("é" at 0): 1
+print call to_json with data

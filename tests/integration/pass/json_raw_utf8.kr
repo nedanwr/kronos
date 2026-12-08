@@ -1,0 +1,55 @@
+# Raw UTF-8 must be validated when parsing and serializing JSON strings and keys.
+# Indexing is byte-based, so each invalid sequence is assembled at runtime from
+# bytes of valid characters. This keeps the source file itself valid UTF-8.
+set text to call parse_json with "{\"é\":\"€😀\"}"
+set decoded to text at "é"
+if decoded is not equal "€😀":
+    raise "Valid raw UTF-8 changed while parsing"
+if text.to_json().parse_json() is not equal text:
+    raise "Valid raw UTF-8 changed in a round trip"
+
+# Byte sources: é = C3 A9, € = E2 82 AC, ¯ = C2 AF, Ð = C3 90,
+# U+0800 = E0 A0 80, U+D000 = ED 80 80, U+100000 = F4 80 80 80
+set e_acute to "é"
+set euro to "€"
+set macron to "¯"
+set eth to "Ð"
+set u0800 to "ࠀ"
+set ud000 to "퀀"
+set u100000 to "􀀀"
+
+set c3 to e_acute at 0
+set e0 to u0800 at 0
+set ed to ud000 at 0
+set f4 to u100000 at 0
+set e2 to euro at 0
+set b82 to euro at 1
+set b80 to u0800 at 2
+set ba0 to u0800 at 1
+set baf to macron at 1
+set b90 to eth at 1
+set bac to euro at 2
+
+set truncated_two to c3
+set overlong to f"{e0}{b80}{baf}"
+set surrogate to f"{ed}{ba0}{b80}"
+set too_large to f"{f4}{b90}{b80}{b80}"
+set truncated_three to f"{e2}{b82}"
+set lone_continuation to b80
+
+let caught to 0
+for bad in [truncated_two, overlong, surrogate, too_large, truncated_three, lone_continuation]:
+    for input in ["\"" plus bad plus "\"", "{\"" plus bad plus "\":1}"]:
+        try:
+            call parse_json with input
+        catch err:
+            if err.starts_with("Invalid JSON: Invalid UTF-8"):
+                let caught to caught plus 1
+for value in [bac, truncated_three]:
+    try:
+        call to_json with value
+    catch err:
+        let caught to caught plus 1
+if caught is not equal 14:
+    raise f"Expected fourteen controlled UTF-8 errors, got {caught}"
+print "JSON raw UTF-8 passed"

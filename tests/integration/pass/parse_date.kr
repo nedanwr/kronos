@@ -1,0 +1,22 @@
+import time
+set direct to call parse_date with "2024-02-29", "%Y-%m-%d"
+set qualified to call time.parse_date with "2024-02-29", "%Y-%m-%d"
+set method to "2024-02-29".parse_date("%Y-%m-%d")
+if direct is not equal qualified or direct is not equal method:
+    raise "Date call forms disagree"
+if direct.format_date("%Y-%m-%d %H:%M:%S") is not equal "2024-02-29 00:00:00":
+    raise "Date must default to local midnight"
+if " 2026-09-23 ".trim().parse_date("%Y-%m-%d").format_date("%d/%m/%Y") is not equal "23/09/2026":
+    raise "Date chaining failed"
+let caught to 0
+for i in range 1 to 100:
+    try:
+        call parse_date with "2026-02-30", "%Y-%m-%d"
+    catch err:
+        if err.contains("Invalid date"):
+            let caught to caught plus 1
+if caught is not equal 100:
+    raise "Invalid calendar dates must be rejected"
+if "2000-02-29".parse_date("%Y-%m-%d").format_date("%Y-%m-%d") is not equal "2000-02-29":
+    raise "Date parsing must recover after caught errors"
+print "date passed"

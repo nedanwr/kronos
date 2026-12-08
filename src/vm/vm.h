@@ -124,6 +124,11 @@ typedef struct KronosVM {
   KronosErrorCode last_error_code;
   KronosErrorCallback error_callback;
 
+  char **process_args;
+  size_t process_arg_count;
+  bool exit_requested;
+  int exit_code;
+
   // Exception handler stack (for try/catch/finally)
   struct {
     uint8_t *handler_ip;     // IP of exception handler (catch or finally)
@@ -165,6 +170,7 @@ KronosVM *vm_new(void);
  * @note Thread-safety: VM is NOT thread-safe. Caller must synchronize access.
  */
 void vm_free(KronosVM *vm);
+int vm_set_args(KronosVM *vm, int argc, char **argv);
 
 /**
  * @brief Clear the VM stack, releasing all values
@@ -191,6 +197,13 @@ void vm_clear_stack(KronosVM *vm);
  * @note Thread-safety: VM is NOT thread-safe. Caller must synchronize access.
  */
 int vm_execute(KronosVM *vm, Bytecode *bytecode);
+
+// exit flags the calling VM and the root only, so module VMs between them
+// must also watch the root to stop.
+static inline bool vm_exit_pending(const KronosVM *vm) {
+  return vm->exit_requested ||
+         (vm->root_vm_ref && vm->root_vm_ref->exit_requested);
+}
 
 /**
  * @brief Set or update a global variable in the VM.

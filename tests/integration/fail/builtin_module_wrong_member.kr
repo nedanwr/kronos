@@ -1,0 +1,3 @@
+# A built-in module must not expose members of other modules.
+import json
+print call json.sin with 0

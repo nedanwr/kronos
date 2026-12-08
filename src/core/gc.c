@@ -674,7 +674,9 @@ static void gc_mark_reachable(KronosValue *val, bool *marked, size_t capacity,
  * releasing it. This prevents race conditions where other threads could
  * modify the hash table during iteration.
  */
-void gc_collect_cycles(void) {
+typedef void *(*GCReallocFn)(void *, size_t);
+
+static void gc_collect_cycles_impl(GCReallocFn grow_finalization_list) {
   pthread_mutex_lock(&gc_mutex);
 
   if (gc_state.count == 0 || gc_state.capacity == 0) {
@@ -722,6 +724,21 @@ void gc_collect_cycles(void) {
     if (gc_state.entries[i].object && !gc_state.entries[i].is_tombstone) {
       KronosValue *obj = gc_state.entries[i].object;
       if (!marked[i] && obj->refcount > 0) {
+        // Secure finalization-list capacity before changing object state. If
+        // growth fails, previously detached objects can still be finalized,
+        // while this object and the rest remain tracked for a later pass.
+        if (obj->refcount == 1 &&
+            to_finalize_count >= to_finalize_capacity) {
+          size_t new_capacity = to_finalize_capacity * 2;
+          KronosValue **new_array = grow_finalization_list(
+              to_finalize, new_capacity * sizeof(KronosValue *));
+          if (!new_array) {
+            break;
+          }
+          to_finalize = new_array;
+          to_finalize_capacity = new_capacity;
+        }
+
         // Unmarked object with refcount > 0 is part of a cycle
         // Decrement refcount and collect for finalization if it reaches 0
         // Note: We can't use value_release() here because it would try to
@@ -729,22 +746,6 @@ void gc_collect_cycles(void) {
         // manually decrement refcount and collect for finalization.
         obj->refcount--;
         if (obj->refcount == 0) {
-          // Grow array if needed
-          if (to_finalize_count >= to_finalize_capacity) {
-            size_t new_capacity = to_finalize_capacity * 2;
-            KronosValue **new_array =
-                realloc(to_finalize, new_capacity * sizeof(KronosValue *));
-            if (!new_array) {
-              // If realloc fails, finalize what we have so far
-              free(to_finalize);
-              to_finalize = NULL;
-              to_finalize_count = 0;
-              break;
-            }
-            to_finalize = new_array;
-            to_finalize_capacity = new_capacity;
-          }
-
           // Remove from hash table by marking as tombstone
           gc_state.entries[i].object = NULL;
           gc_state.entries[i].is_tombstone = true;
@@ -827,6 +828,15 @@ void gc_collect_cycles(void) {
     free(obj);
   }
   free(to_finalize);
+}
+
+void gc_collect_cycles(void) { gc_collect_cycles_impl(realloc); }
+
+// Deterministic failure seam used by the unit suite. Kept out of the public
+// header because production callers should always use gc_collect_cycles().
+void gc_collect_cycles_with_reallocator_for_testing(
+    void *(*grow_finalization_list)(void *, size_t)) {
+  gc_collect_cycles_impl(grow_finalization_list);
 }
 
 /**

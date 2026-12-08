@@ -3,6 +3,15 @@
 #include "../framework/test_framework.h"
 #include <stdint.h>
 
+void gc_collect_cycles_with_reallocator_for_testing(
+    void *(*grow_finalization_list)(void *, size_t));
+
+static void *fail_realloc_for_gc_test(void *ptr, size_t size) {
+  (void)ptr;
+  (void)size;
+  return NULL;
+}
+
 static size_t test_gc_bucket_for_ptr(KronosValue *val, size_t capacity) {
   return (size_t)(((uintptr_t)val * 2654435761u) % capacity);
 }
@@ -114,6 +123,28 @@ TEST(gc_collect_cycles) {
   gc_cleanup();
 }
 
+TEST(gc_collect_cycles_finalizes_detached_objects_when_growth_fails) {
+  gc_init();
+
+  enum { VALUE_COUNT = 17, INITIAL_FINALIZATION_CAPACITY = 16 };
+  for (size_t i = 0; i < VALUE_COUNT; i++) {
+    ASSERT_PTR_NOT_NULL(value_new_number((double)i));
+  }
+  ASSERT_EQ(gc_get_object_count(), VALUE_COUNT);
+
+  gc_collect_cycles_with_reallocator_for_testing(fail_realloc_for_gc_test);
+
+  // The full initial batch was detached and finalized. The object that would
+  // require growth remains tracked and unchanged for the next collection.
+  ASSERT_EQ(gc_get_object_count(),
+            VALUE_COUNT - INITIAL_FINALIZATION_CAPACITY);
+
+  gc_collect_cycles();
+  ASSERT_EQ(gc_get_object_count(), 0);
+
+  gc_cleanup();
+}
+
 TEST(gc_untrack_after_tombstone_collision) {
   gc_init();
 
@@ -201,11 +232,16 @@ TEST(gc_cleanup_nested_list) {
   parent->as.list.items[parent->as.list.count] = child;
   parent->as.list.count++;
 
+  // Drop the test's reference, leaving only the parent's ownership. Cleanup
+  // intentionally preserves objects with additional external references.
+  value_release(child);
+  ASSERT_EQ(child->refcount, 1);
+
   // Both objects are tracked by GC
   // When gc_cleanup runs, it may free child before parent (depending on
   // tracking order), but value_finalize should not try to access the
   // already-freed child. This should not crash or cause UAF.
   gc_cleanup();
 
-  // If we get here without crashing, the fix worked
+  ASSERT_EQ(gc_get_object_count(), 0);
 }

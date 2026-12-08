@@ -1,0 +1,4 @@
+# Module-qualified calls keep the built-in argument-count check.
+import math
+set angle to call math.sin with 1, 2
+print angle

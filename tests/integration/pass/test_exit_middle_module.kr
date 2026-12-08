@@ -1,0 +1,5 @@
+# Helper for exit_from_nested_import: the nested exit must stop this module
+# too, so the failing exit below never runs.
+import os
+import inner from "tests/integration/pass/test_exit_module.kr"
+call os.exit with 1

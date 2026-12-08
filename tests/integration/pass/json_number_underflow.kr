@@ -1,0 +1,22 @@
+# Subnormal numbers parse; values below the subnormal range become zero.
+set tiny to call parse_json with "5e-324"
+if not (tiny is greater than 0):
+    raise "Smallest subnormal should parse as a positive number"
+set values to call parse_json with "[2.2250738585072014e-310,1e-400,-1e-400]"
+set subnormal to values at 0
+if not (subnormal is greater than 0):
+    raise "Subnormal array element should be positive"
+set zero to values at 1
+if zero is not equal 0:
+    raise "Underflow should parse as zero"
+set negative_zero to values at 2
+if negative_zero is not equal 0:
+    raise "Negative underflow should parse as zero"
+let caught to false
+try:
+    call parse_json with "1e400"
+catch err:
+    let caught to true
+if not caught:
+    raise "Overflow should be rejected"
+print "JSON number underflow passed"

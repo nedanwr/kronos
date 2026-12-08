@@ -1,0 +1,26 @@
+if "banana".count("ana") is not equal 1:
+    raise "Matches must not overlap"
+if "aaaa".count("aa") is not equal 2:
+    raise "Adjacent matches must advance by the full needle"
+if "abc".count("") is not equal 4:
+    raise "Empty search must count every boundary"
+if "ab".count("abc") is not equal 0:
+    raise "Needle longer than receiver cannot match"
+
+# Build strings at runtime so bytes after an embedded NUL are preserved.
+set text to call parse_json with "\"q\\u0000cz\""
+set partial to call parse_json with "\"q\\u0000b\""
+if text.count(partial) is not equal 0:
+    raise "Embedded NUL must not allow a partial match"
+set repeated to call parse_json with "\"x\\u0000yx\\u0000y\""
+set unit to call parse_json with "\"x\\u0000y\""
+if repeated.count(unit) is not equal 2:
+    raise "Matches across embedded NUL bytes must be counted"
+set nuls to call parse_json with "\"\\u0000\\u0000\\u0000\""
+set nul to call parse_json with "\"\\u0000\""
+if nuls.count(nul) is not equal 3:
+    raise "NUL needles must be counted"
+set tail to call parse_json with "\"a\\u0000\""
+if "a".count(tail) is not equal 0:
+    raise "Needle must fit completely within the receiver"
+print "count passed"

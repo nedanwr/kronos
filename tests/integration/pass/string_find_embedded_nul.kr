@@ -1,0 +1,19 @@
+# find must search the stored length, past embedded NUL bytes.
+set text to call parse_json with "\"a\\u0000bc\""
+set length to call len with text
+if length is not equal 4:
+    raise "Expected a four-byte string"
+set index to call find with text, "bc"
+if index is not equal 2:
+    raise "find stopped at an embedded NUL"
+set nul to call parse_json with "\"\\u0000b\""
+set nul_index to call find with text, nul
+if nul_index is not equal 1:
+    raise "find did not match a needle containing NUL"
+set empty to call find with text, ""
+if empty is not equal 0:
+    raise "Empty needle should match at 0"
+set missing to call find with text, "zz"
+if missing is not equal -1:
+    raise "Missing needle should return -1"
+print "find embedded NUL passed"

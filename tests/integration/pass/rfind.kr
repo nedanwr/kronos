@@ -1,0 +1,27 @@
+import string
+set direct to call rfind with "abc", ""
+set qualified to call string.rfind with "abc", ""
+set method to "abc".rfind("")
+if direct is not equal 3 or qualified is not equal 3 or method is not equal 3:
+    raise "Empty search must return the receiver's byte length"
+if "".rfind("") is not equal 0:
+    raise "Both strings empty must return zero"
+if "".rfind("a") is not equal -1:
+    raise "Empty receiver cannot contain a nonempty search"
+if "abc".rfind("z") is not equal -1:
+    raise "Absent search must return minus one"
+if "banana".rfind("ana") is not equal 3:
+    raise "Overlapping matches must return the last start"
+if "  café  ".trim().rfind("").to_string() is not equal "5":
+    raise "Chained search must return a usable byte offset"
+let caught to 0
+try:
+    call string.rfind with 42, ""
+catch err:
+    if err.contains("requires string arguments"):
+        let caught to caught plus 1
+if caught is not equal 1:
+    raise "Empty searches must still validate the receiver"
+if "abc".rfind("") is not equal 3:
+    raise "Search must work after a caught error"
+print "rfind passed"

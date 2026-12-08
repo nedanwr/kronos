@@ -1,0 +1,16 @@
+# Environment names with an embedded NUL must be rejected, not truncated.
+let caught to false
+try:
+    call env with "PATH\0IGNORED"
+catch err:
+    if err.contains("NUL"):
+        let caught to true
+if not caught:
+    raise "Expected env to reject a name containing NUL"
+set unset to call env with "KRONOS_SURELY_UNSET_VARIABLE"
+if unset is not equal null:
+    raise "Unset environment variable should be nil"
+set path to call env with "PATH"
+if path is equal null:
+    raise "PATH should be set"
+print "env NUL name passed"

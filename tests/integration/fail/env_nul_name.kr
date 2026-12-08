@@ -1,0 +1,2 @@
+# An embedded NUL in an environment name is a runtime error.
+print call env with "PATH\0"
