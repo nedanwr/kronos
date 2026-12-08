@@ -1,3 +1,6 @@
+# pnpm 11+ reads settings from here, not .npmrc.
+autoInstallPeers: false
+
 allowBuilds:
   esbuild: true
   workerd: true
@@ -5,5 +8,3 @@ allowBuilds:
 overrides:
   # fumadocs-mdx@14.1.0 pins esbuild ^0.27 (GHSA-g7r4-m6w7-qqqr fixed in 0.28.1)
   'fumadocs-mdx>esbuild': ^0.28.2
-  # Keep fumadocs-core's router peer on the exact version @tanstack/react-start pins
-  '@tanstack/react-router': 1.170.42
