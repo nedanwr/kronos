@@ -5,11 +5,16 @@ permissions:
 # - push to develop: every update to the working branch (direct pushes and merged PRs)
 # - PRs into develop: feature/fix/etc. branches
 # - PRs into main: develop -> main release PRs
+# Changes that only touch website/ skip this workflow.
 on:
   push:
     branches: [develop]
+    paths-ignore:
+      - "website/**"
   pull_request:
     branches: [develop, main]
+    paths-ignore:
+      - "website/**"
 
 jobs:
   unit-tests:
