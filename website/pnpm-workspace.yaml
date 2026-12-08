@@ -1,0 +1,10 @@
+# pnpm 11+ reads settings from here, not .npmrc.
+autoInstallPeers: false
+
+allowBuilds:
+  esbuild: true
+  workerd: true
+
+overrides:
+  # fumadocs-mdx@14.1.0 pins esbuild ^0.27 (GHSA-g7r4-m6w7-qqqr fixed in 0.28.1)
+  'fumadocs-mdx>esbuild': ^0.28.2
